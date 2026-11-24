@@ -190,6 +190,13 @@ def ema(
     return value + (sample - value) * (1 - math.exp(-dt / tau)), seen
 
 
+def weighted_bias(bias: float | None, seen: float, tau: float) -> float:
+    """Bias scaled by how much of one tau it has learned, so young estimates move little."""
+    if bias is None or tau <= 0:
+        return bias or 0.0
+    return bias * min(1.0, max(seen, 0.0) / tau)
+
+
 def shift_bounds(
     mode: HvacMode | None, heat: float | None, cool: float | None, caps: Capabilities
 ) -> tuple[float, float]:
@@ -622,7 +629,8 @@ class SetpointSteerer:
         if side is None:
             return 0.0
         trim = self._record.trim[side] if self.options.trim else 0.0
-        return (self._record.bias[side] or 0.0) + trim
+        record = self._record
+        return weighted_bias(record.bias[side], record.n[side], self.options.bias_tau) + trim
 
     def _shift(self, mode: HvacMode | None) -> tuple[float, float, float]:
         """Clamped shift, its range and the unclamped shift for mode."""

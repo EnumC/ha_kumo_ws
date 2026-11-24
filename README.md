@@ -80,7 +80,7 @@ A Home Assistant temperature sensor can be mapped to a unit under "Remote temper
 
 ### Cloud-only units
 The Kumo Cloud cannot accept a remote temperature, so a unit reached only through the cloud is steered instead. The integration keeps your target temperature in Home Assistant and adjusts the unit setpoint so the room sensor reaches it.
-- The integration learns the difference between the unit's own reading and the room sensor while the unit is running, and adds that difference to the setpoint it sends.
+- The integration learns the difference between the unit's own reading and the room sensor while the unit is running, and adds that difference to the setpoint it sends. A newly learned difference is applied gradually and reaches full strength after one bias time constant (default 20 min) of running.
 - A slow correction removes any remaining miss. The climate entity shows the room sensor temperature and your target, not the shifted setpoint.
 - Smart control uses the room sensor and your target as well.
 - If the sensor is unavailable for the unavailable timeout, or the mapping is removed, the unit setpoint is set back to your target.
