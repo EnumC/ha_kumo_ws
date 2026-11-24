@@ -19,13 +19,15 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.typing import StateType
 
-from .const import CN105_ENTITY_CODES, new_device_signal
+from .const import CN105_ENTITY_CODES, DOMAIN, new_device_signal
 from .coordinator import KumoDeviceCoordinator
-from .entity import KumoEntity, KumoHubEntity, KumoLocalEntity
+from .entity import KumoEntity, KumoHubEntity, KumoLocalEntity, unique_id
 from .hub import KumoConfigEntry, KumoHub
 from .pykumo2.domain.enums import LinkState, TempSource
 from .pykumo2.domain.state import Cn105Telemetry, WirelessSensor
@@ -45,6 +47,7 @@ class KumoSensorDescription(SensorEntityDescription):
     local_only: bool = False
     local_link: bool = False
     steered: bool = False
+    feels_like: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -78,6 +81,14 @@ STAGES = [name.lower() for name in STAGE_NAMES.values()]
 def _setpoint_shift(c: KumoDeviceCoordinator) -> StateType:
     steerer = c.hub.steerers.get(c.serial)
     return None if steerer is None else steerer.shift
+
+
+def _feels_like(c: KumoDeviceCoordinator) -> StateType:
+    control = c.hub.feels_like(c.serial)
+    if control is None:
+        return None
+    dry = control.dry_celsius(c.hub.remote_stale_after(c.serial))
+    return None if dry is None else round(dry + control.adjust, 2)
 
 
 def _cn105(c: KumoDeviceCoordinator) -> Cn105Telemetry:
@@ -217,6 +228,16 @@ UNIT_SENSORS: tuple[KumoSensorDescription, ...] = (
         value_fn=_setpoint_shift,
         steered=True,
     ),
+    KumoSensorDescription(
+        key="feels_like",
+        translation_key="feels_like",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_fn=_feels_like,
+        feels_like=True,
+    ),
 )
 
 WIRELESS_SENSORS: tuple[WirelessSensorDescription, ...] = (
@@ -280,6 +301,11 @@ async def async_setup_entry(
     @callback
     def _setup(coordinator: KumoDeviceCoordinator) -> None:
         added: set[str] = set()
+        if hub.feels_like(coordinator.serial) is None:
+            registry = er.async_get(hass)
+            uid = unique_id(coordinator.serial, "feels_like")
+            if entity_id := registry.async_get_entity_id("sensor", DOMAIN, uid):
+                registry.async_remove(entity_id)
 
         @callback
         def _discover() -> None:
@@ -293,6 +319,8 @@ async def async_setup_entry(
                     continue
                 if description.steered and coordinator.serial not in hub.steerers:
                     continue
+                if description.feels_like and hub.feels_like(coordinator.serial) is None:
+                    continue
                 if description.dynamic and description.value_fn(coordinator) is None:
                     continue
                 added.add(description.key)
@@ -301,6 +329,8 @@ async def async_setup_entry(
                     cls = KumoLocalSensor
                 elif description.steered:
                     cls = KumoSteerSensor
+                elif description.feels_like:
+                    cls = KumoFeelsLikeSensor
                 new.append(cls(coordinator, description))
             for sensor in coordinator.data.sensors:
                 if not sensor.uuid or f"sensor_{sensor.uuid}" in added:
@@ -354,6 +384,30 @@ class KumoSteerSensor(KumoSensor):
     @property
     def available(self) -> bool:
         return super().available and self.coordinator.serial in self.coordinator.hub.steerers
+
+
+class KumoFeelsLikeSensor(KumoSensor):
+    """Feels-like control temperature, refreshed on sensor changes and every minute."""
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        control = self.coordinator.hub.feels_like(self.coordinator.serial)
+        if control is not None:
+            self.async_on_remove(
+                async_track_state_change_event(self.hass, control.entities, self._on_change)
+            )
+        self.async_on_remove(async_track_time_interval(self.hass, self._on_change, SCAN_INTERVAL))
+
+    @callback
+    def _on_change(self, _event: object) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def available(self) -> bool:
+        return (
+            super().available
+            and self.coordinator.hub.feels_like(self.coordinator.serial) is not None
+        )
 
 
 class KumoWirelessSensor(KumoEntity, SensorEntity):

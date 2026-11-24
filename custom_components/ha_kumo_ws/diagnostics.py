@@ -59,6 +59,7 @@ async def async_get_config_entry_diagnostics(
         creds = hub.credentials.get(serial) if hub.credentials is not None else None
         controller = hub.controllers.get(serial)
         steerer = hub.steerers.get(serial)
+        control = hub.feels_like(serial)
         devices.append(
             {
                 "device": f"device_{index}",
@@ -77,6 +78,14 @@ async def async_get_config_entry_diagnostics(
                 "auto_off": controller is not None and controller.options.auto_off,
                 "parked_mode": _plain(controller.parked_mode) if controller is not None else None,
                 "steering": steerer.diagnostics() if steerer is not None else None,
+                "feels_like": None
+                if control is None
+                else {
+                    "options": _plain(control.options),
+                    "humidity_source": control.humidity_source,
+                    "raw_adjust": control.raw_adjust,
+                    "adjust": control.adjust,
+                },
             }
         )
     data = {

@@ -16,6 +16,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.util.unit_conversion import TemperatureConverter, TemperatureDeltaConverter
 
 from .action import unit_action
 from .cn105_task import fresh_telemetry
@@ -112,6 +114,18 @@ class KumoClimate(KumoEntity, ClimateEntity):
         if whole and fahrenheit:
             self._attr_precision = PRECISION_WHOLE
 
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        control = self.coordinator.hub.feels_like(self.coordinator.serial)
+        if control is not None:
+            self.async_on_remove(
+                async_track_state_change_event(self.hass, control.entities, self._on_sensor)
+            )
+
+    @callback
+    def _on_sensor(self, _event: object) -> None:
+        self.async_write_ha_state()
+
     @property
     def _modes(self) -> frozenset[HvacMode]:
         return self.coordinator.capabilities.hvac_modes
@@ -187,11 +201,34 @@ class KumoClimate(KumoEntity, ClimateEntity):
     def native_current_temperature(self) -> float | None:
         if (steerer := self._steerer) is not None and (remote := steerer.remote_temp) is not None:
             return remote
+        feeder = self.coordinator.hub.feeders.get(self.coordinator.serial)
+        if feeder is not None and (dry := feeder.injected_dry) is not None:
+            return dry
         return self.state_data.room_temp
 
     @property
     def current_humidity(self) -> float | None:
         return self.state_data.effective_humidity
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Feels-like temperature and adjustment in the system unit, only when enabled."""
+        hub, serial = self.coordinator.hub, self.coordinator.serial
+        if (control := hub.feels_like(serial)) is None:
+            return None
+        unit = self.hass.config.units.temperature_unit
+        adjust = control.adjust
+        dry = control.dry_celsius(hub.remote_stale_after(serial))
+        feels = (
+            None
+            if dry is None
+            else TemperatureConverter.convert(dry + adjust, UnitOfTemperature.CELSIUS, unit)
+        )
+        delta = TemperatureDeltaConverter.convert(adjust, UnitOfTemperature.CELSIUS, unit)
+        return {
+            "feels_like": None if feels is None else round(feels, 2),
+            "feels_like_adjust": round(delta, 2),
+        }
 
     @property
     def native_target_temperature(self) -> float | None:
