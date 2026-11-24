@@ -6,7 +6,7 @@ import math
 from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from homeassistant.components.climate.const import HVACAction
 from homeassistant.config_entries import ConfigEntry
@@ -37,6 +37,9 @@ from .pykumo2.domain.commands import SetFanSpeed, SetMode, SetPower
 from .pykumo2.domain.enums import FanSpeed, HvacMode
 from .pykumo2.domain.state import DeviceState
 from .remote_temp import fresh_celsius
+
+if TYPE_CHECKING:
+    from .feels_like import ControlTemperature
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -243,6 +246,7 @@ class SmartController:
         *,
         options: ControlOptions,
         entity_id: str | None,
+        feels_like: ControlTemperature | None = None,
     ) -> None:
         self._hass = hass
         self._entry = entry
@@ -252,6 +256,7 @@ class SmartController:
         self._clock = coordinator.hub.clock
         self.options = options
         self.entity_id = entity_id
+        self._feels_like = feels_like
         self._tasks: set[asyncio.Task[None]] = set()
         self._unsubs: list[Callable[[], None]] = []
         self._busy = 0
@@ -290,8 +295,9 @@ class SmartController:
             )
         )
         if self.entity_id:
+            entities = [self.entity_id] if self._feels_like is None else self._feels_like.entities
             self._unsubs.append(
-                async_track_state_change_event(self._hass, [self.entity_id], self._on_sensor)
+                async_track_state_change_event(self._hass, entities, self._on_sensor)
             )
         self._evaluate()
 
@@ -467,18 +473,25 @@ class SmartController:
     def _targets(self, state: DeviceState) -> tuple[float | None, float | None]:
         return self._coordinator.hub.targets(self._serial, state)
 
-    def _temperature(self, state: DeviceState, now: float) -> float | None:
+    def _temperature(
+        self, state: DeviceState, now: float, mode: HvacMode | None = None
+    ) -> float | None:
+        """Room temperature for mode (default the unit's), feels-like when configured."""
         if self.entity_id:
-            return fresh_celsius(
-                self._hass.states.get(self.entity_id),
-                self._coordinator.hub.remote_stale_after(self._serial),
-            )
+            stale_after = self._coordinator.hub.remote_stale_after(self._serial)
+            dry = fresh_celsius(self._hass.states.get(self.entity_id), stale_after)
+            if (control := self._feels_like) is None:
+                return dry
+            adjust = control.update()
+            if dry is None or not control.applies(mode or state.mode):
+                return dry
+            return dry + adjust
         if state.updated_at is None or now - state.updated_at > STALE_S:
             return None
         return state.room_temp
 
     def _should_resume(self, mode: HvacMode, state: DeviceState, now: float) -> bool:
-        if (temp := self._temperature(state, now)) is None:
+        if (temp := self._temperature(state, now, mode)) is None:
             if not self.entity_id:
                 return True
             # A sensor that has not loaded yet after a restart, or just went stale, is not yet lost.

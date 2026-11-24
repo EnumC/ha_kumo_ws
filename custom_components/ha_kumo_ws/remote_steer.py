@@ -7,7 +7,7 @@ from collections import deque
 from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from homeassistant.components.climate.const import HVACAction
 from homeassistant.config_entries import ConfigEntry
@@ -41,6 +41,9 @@ from .remote_temp import (
     fresh_celsius,
 )
 from .repairs import ISSUE_REMOTE_TEMP_LOST, async_clear_unit_issue, async_raise_unit_issue
+
+if TYPE_CHECKING:
+    from .feels_like import ControlTemperature
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -250,6 +253,7 @@ class SteerRecord:
     trim: dict[str, float] = field(default_factory=_zeros)
     n: dict[str, float] = field(default_factory=_zeros)
     auto_side: str | None = None
+    fl_adjust: float = 0.0
 
     @property
     def pending(self) -> bool:
@@ -277,7 +281,22 @@ def _record(raw: dict[str, Any]) -> SteerRecord:
         trim={k: v or 0.0 for k, v in _per_side(raw.get("trim")).items()},
         n={k: v or 0.0 for k, v in _per_side(raw.get("n")).items()},
         auto_side=side if side in SIDES else None,
+        fl_adjust=_number(raw.get("fl_adjust")) or 0.0,
     )
+
+
+def _raw_record(record: SteerRecord) -> dict[str, Any]:
+    raw: dict[str, Any] = {
+        "targets": record.targets,
+        "written": record.written,
+        "bias": record.bias,
+        "trim": record.trim,
+        "n": record.n,
+        "auto_side": record.auto_side,
+    }
+    if record.fl_adjust:
+        raw["fl_adjust"] = record.fl_adjust
+    return raw
 
 
 def _store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
@@ -298,17 +317,7 @@ class SteerRecords:
         }
 
     def _raw(self) -> dict[str, Any]:
-        return {
-            serial: {
-                "targets": record.targets,
-                "written": record.written,
-                "bias": record.bias,
-                "trim": record.trim,
-                "n": record.n,
-                "auto_side": record.auto_side,
-            }
-            for serial, record in sorted(self._data.items())
-        }
+        return {serial: _raw_record(record) for serial, record in sorted(self._data.items())}
 
     def get(self, serial: str) -> SteerRecord | None:
         return self._data.get(serial)
@@ -395,7 +404,7 @@ async def async_restore_targets(coordinator: KumoDeviceCoordinator, records: Ste
 
 
 class SetpointSteerer:
-    """Writes target + bias + trim to one cloud unit so the mapped sensor reaches the target."""
+    """Writes target - adjust + bias + trim to one cloud unit so the room reaches the target."""
 
     def __init__(
         self,
@@ -408,11 +417,15 @@ class SetpointSteerer:
         options: SteerOptions,
         stale_after: float | None,
         lost_after: float,
+        feels_like: ControlTemperature | None = None,
     ) -> None:
         self._hass = hass
         self._entry = entry
         self._coordinator = coordinator
         self._records = records
+        self._feels_like = feels_like
+        self._fl_adjust = 0.0
+        self._sent_adjust = 0.0
         self._serial = coordinator.serial
         self._clock = coordinator.hub.clock
         self.entity_id = entity_id
@@ -421,6 +434,10 @@ class SetpointSteerer:
         self._stale_after = default_stale_after(stale_after)
         self._lost_after = float(lost_after)
         self._record = records.record(self._serial)
+        if feels_like is not None and self._record.auto_side is not None:
+            feels_like.seed_auto_active(
+                HvacMode.HEAT if self._record.auto_side == HEAT else HvacMode.COOL
+            )
         self._tasks: set[asyncio.Task[None]] = set()
         self._unsubs: list[Callable[[], None]] = []
         self._busy = 0
@@ -464,6 +481,12 @@ class SetpointSteerer:
         return self._stale_after
 
     @property
+    def _entities(self) -> list[str]:
+        if self._feels_like is None:
+            return [self.entity_id]
+        return self._feels_like.entities
+
+    @property
     def saturated(self) -> bool:
         """The last shift was clipped by the unit's setpoint range."""
         return self._saturated
@@ -486,7 +509,7 @@ class SetpointSteerer:
             )
         )
         self._unsubs.append(
-            async_track_state_change_event(self._hass, [self.entity_id], self._on_sensor)
+            async_track_state_change_event(self._hass, self._entities, self._on_sensor)
         )
         if self._auto_stale:
             self._unsubs.append(
@@ -537,6 +560,7 @@ class SetpointSteerer:
         sent: dict[str, float | None] = {}
 
         previous = dict(self._record.written)
+        previous_adjust = self._record.fl_adjust
 
         def build(current: DeviceState) -> Command:
             setpoints = self._setpoints(current, mode or current.mode, False, sent)
@@ -550,6 +574,7 @@ class SetpointSteerer:
             )
         except HomeAssistantError:
             self._record.written.update(previous)
+            self._record.fl_adjust = previous_adjust
             self._force = True
             raise
         finally:
@@ -561,7 +586,7 @@ class SetpointSteerer:
         """Steering state for diagnostics."""
         now = self._clock.now()
         record = self._record
-        return {
+        result: dict[str, Any] = {
             "side": self._side(self._coordinator.data),
             "targets": dict(record.targets),
             "written": dict(record.written),
@@ -575,6 +600,10 @@ class SetpointSteerer:
             "external_changes": len(self._external),
             "paused_until": self._paused_until if self._paused_until > now else None,
         }
+        if self._feels_like is not None:
+            state = self._coordinator.data
+            result["feels_like_adjust"] = self._adjust(state.mode, self._side(state))
+        return result
 
     def _spawn(self, coro: Coroutine[Any, Any, None], what: str) -> None:
         self._busy += 1
@@ -618,15 +647,31 @@ class SetpointSteerer:
             return self._record.auto_side
         return None
 
-    def _raw_shift(self, side: str | None) -> float:
+    def _adjust(self, mode: HvacMode | None, side: str | None) -> float:
+        """Feels-like adjustment for the steered side of mode, else 0."""
+        control = self._feels_like
+        if control is None or side is None:
+            return 0.0
+        return self._fl_adjust if control.applies(mode) else 0.0
+
+    def _applied(self, mode: HvacMode | None, side: str | None) -> float:
+        """The adjustment for the shift, at most MAX_STEP_C from the one last written."""
+        adjust = self._adjust(mode, side)
+        if not adjust:
+            return 0.0
+        last = self._record.fl_adjust if self._record.pending else 0.0
+        return last + _clamp(adjust - last, -MAX_STEP_C, MAX_STEP_C)
+
+    def _raw_shift(self, mode: HvacMode | None) -> float:
+        side = self._side_for(mode)
         if side is None:
             return 0.0
         trim = self._record.trim[side] if self.options.trim else 0.0
-        return (self._record.bias[side] or 0.0) + trim
+        return (self._record.bias[side] or 0.0) + trim - self._applied(mode, side)
 
     def _shift(self, mode: HvacMode | None) -> tuple[float, float, float]:
         """Clamped shift, its range and the unclamped shift for mode."""
-        raw = self._raw_shift(self._side_for(mode))
+        raw = self._raw_shift(mode)
         heat, cool = self.targets
         low, high = shift_bounds(mode, heat, cool, self._coordinator.capabilities)
         return _clamp(raw, low, high), low, high
@@ -638,11 +683,15 @@ class SetpointSteerer:
         limited: bool,
         sent: dict[str, float | None],
     ) -> SetSetpoints:
-        """Shifted setpoints for mode, or the targets when mode is not steered."""
+        """Shifted setpoints for mode, or the targets; notes the adjustment they deliver."""
         caps = self._coordinator.capabilities
         values: dict[str, float] = {}
         sides = steered_sides(mode)
+        self._sent_adjust = 0.0
         if sides and not self._lost:
+            applied = self._applied(mode, self._side_for(mode))
+            last = self._record.fl_adjust if self._record.pending else 0.0
+            self._sent_adjust = applied
             shift, _low, _high = self._shift(mode)
             for side in sides:
                 target = self._record.targets[side]
@@ -652,7 +701,13 @@ class SetpointSteerer:
                 value = rng.clamp(round_half(target + shift))
                 current = _side_value(state, side)
                 if limited and current is not None:
-                    value = current + _clamp(value - current, -MAX_STEP_C, MAX_STEP_C)
+                    moved = current + _clamp(value - current, -MAX_STEP_C, MAX_STEP_C)
+                    delivered = _clamp(
+                        applied + value - moved, min(last, applied), max(last, applied)
+                    )
+                    if abs(delivered - last) < abs(self._sent_adjust - last):
+                        self._sent_adjust = delivered
+                    value = moved
                 values[side] = value
                 sent[side] = value
         if not values:
@@ -671,6 +726,9 @@ class SetpointSteerer:
     def _mark_written(self, sent: dict[str, float | None]) -> None:
         """Record values as ours before delivery; a shielded send outlives a cancelled caller."""
         now = self._clock.now()
+        if sent:
+            steered = any(value is not None for value in sent.values())
+            self._record.fl_adjust = self._sent_adjust if steered else 0.0
         for side, value in sent.items():
             self._record.written[side] = value
             self._candidates.pop(side, None)
@@ -702,6 +760,8 @@ class SetpointSteerer:
             return
         self._resolve(state)
         remote = self.remote_temp
+        if self._feels_like is not None:
+            self._fl_adjust = self._feels_like.update()
         if self._check_lost(remote, now):
             if self._record.pending and now >= self._retry_at:
                 self._spawn(self._async_restore(), "restore")
@@ -870,7 +930,7 @@ class SetpointSteerer:
         if dt <= 0 or target is None:
             return
         record, options = self._record, self.options
-        error = target - remote
+        error = target - (remote + self._adjust(state.mode, side))
         weight = dt if abs(error) <= options.steady_band else dt / SLOW_FACTOR
         sample = _clamp(state.room_temp - remote, -BIAS_LIMIT_C, BIAS_LIMIT_C)
         bias, record.n[side] = ema(
@@ -878,7 +938,7 @@ class SetpointSteerer:
         )
         record.bias[side] = _clamp(bias, -BIAS_LIMIT_C, BIAS_LIMIT_C)
         if options.trim and abs(error) > TRIM_DEADBAND_C:
-            raw = self._raw_shift(side)
+            raw = self._raw_shift(state.mode)
             _shift, low, high = self._shift(state.mode)
             if not (error > 0 and raw >= high) and not (error < 0 and raw <= low):
                 record.trim[side] = _clamp(
@@ -891,7 +951,7 @@ class SetpointSteerer:
     def _decide(self, state: DeviceState, now: float) -> None:
         mode = state.mode
         shift, low, high = self._shift(mode)
-        raw = self._raw_shift(self._side(state))
+        raw = self._raw_shift(mode)
         self._saturated = not low <= raw <= high
         if now < self._paused_until or now < self._retry_at or self._candidates:
             return
@@ -913,6 +973,7 @@ class SetpointSteerer:
         epoch = self._epoch
         sent: dict[str, float | None] = {}
         previous = dict(self._record.written)
+        previous_adjust = self._record.fl_adjust
 
         def build(state: DeviceState) -> Command:
             setpoints = self._setpoints(state, state.mode, limited, sent)
@@ -923,6 +984,7 @@ class SetpointSteerer:
             await self._coordinator.async_execute(build, coalesce="set_temperature")
         except HomeAssistantError as err:
             self._record.written.update(previous)
+            self._record.fl_adjust = previous_adjust
             if epoch == self._epoch:
                 self._retry_at = self._clock.now() + RETRY_S
                 self._force = self._force or not limited

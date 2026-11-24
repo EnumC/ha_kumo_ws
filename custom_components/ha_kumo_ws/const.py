@@ -69,6 +69,28 @@ RS_MINUTES: Final = frozenset(
     {CONF_RS_BIAS_TAU, CONF_RS_TRIM_TIME, CONF_RS_MIN_WRITE, CONF_RS_WARMUP}
 )
 
+CONF_FL_SECTION: Final = "feels_like"
+CONF_FL_MODE: Final = "fl_mode"
+CONF_FL_HUMIDITY: Final = "fl_humidity_entity"
+CONF_FL_REF_RH: Final = "fl_ref_rh"
+CONF_FL_WEIGHT: Final = "fl_weight"
+CONF_FL_MAX_ADJUST: Final = "fl_max_adjust"
+CONF_FL_TAU: Final = "fl_tau"
+FL_OFF: Final = "off"
+FL_COOL: Final = "cool"
+FL_HEAT_COOL: Final = "heat_cool"
+FL_MODES: Final = (FL_OFF, FL_COOL, FL_HEAT_COOL)
+FL_HUMIDITY_STALE_S: Final = 10800
+FL_KEYS: Final = (CONF_FL_REF_RH, CONF_FL_WEIGHT, CONF_FL_MAX_ADJUST, CONF_FL_TAU)
+# (default, min, max): percent, unitless, temperature delta in C, seconds.
+FL_LIMITS: Final[dict[str, tuple[float, float, float]]] = {
+    CONF_FL_REF_RH: (45.0, 30.0, 70.0),
+    CONF_FL_WEIGHT: (1.0, 0.0, 2.0),
+    CONF_FL_MAX_ADJUST: (2.0, 0.0, 4.0),
+    CONF_FL_TAU: (600.0, 0.0, 3600.0),
+}
+FL_TEMPERATURES: Final = frozenset({CONF_FL_MAX_ADJUST})
+
 CONF_FAN_PARK: Final = "fan_park"
 CONF_FP_DEFAULTS: Final = "fan_park_defaults"
 CONF_FP_USE_DEFAULTS: Final = "use_defaults"

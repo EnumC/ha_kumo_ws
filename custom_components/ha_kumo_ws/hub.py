@@ -63,6 +63,7 @@ from .const import (
     new_device_signal,
 )
 from .coordinator import KumoDevice, KumoDeviceCoordinator
+from .feels_like import ControlTemperature, FeelsLikeOptions
 from .pykumo2.clock import SystemClock
 from .pykumo2.cloud.budget import CloudCallLedger
 from .pykumo2.cloud.codec import CloudCodec
@@ -74,7 +75,7 @@ from .pykumo2.credentials.models import UnitCredentials
 from .pykumo2.credentials.provider import CloudCredentialProvider
 from .pykumo2.credentials.service import CredentialService
 from .pykumo2.domain.commands import CommandValidator
-from .pykumo2.domain.enums import ConnectionMode, LinkState, SetupMethod
+from .pykumo2.domain.enums import ConnectionMode, HvacMode, LinkState, SetupMethod
 from .pykumo2.domain.state import DeviceState, StatePatch
 from .pykumo2.errors import AuthenticationError, KumoError
 from .pykumo2.local.client import LocalUnitClient
@@ -133,6 +134,7 @@ class KumoHub:
         self.feeders: dict[str, RemoteTempFeeder] = {}
         self.controllers: dict[str, SmartController] = {}
         self.steerers: dict[str, SetpointSteerer] = {}
+        self.control_temps: dict[str, ControlTemperature] = {}
         self.park_records = ParkRecords(hass, entry.entry_id)
         self.source_records = SourceRecords(hass, entry.entry_id)
         self.steer_records = SteerRecords(hass, entry.entry_id)
@@ -307,6 +309,7 @@ class KumoHub:
             await feeder.async_stop()
         self.feeders.clear()
         self.cn105_pollers.clear()
+        self.control_temps.clear()
         for coordinator in self.coordinators.values():
             await coordinator.async_shutdown()
         for link in self.links.values():
@@ -357,6 +360,7 @@ class KumoHub:
                     options=SteerOptions.from_options(mapping),
                     stale_after=mapping.get(CONF_RT_STALE_AFTER),
                     lost_after=lost_after,
+                    feels_like=self._control_temp(coordinator),
                 )
                 self.steerers[serial] = steerer
                 steerer.async_start()
@@ -380,6 +384,7 @@ class KumoHub:
                 manage_source=manage_source,
                 stale_after=mapping.get(CONF_RT_STALE_AFTER),
                 lost_after=lost_after,
+                feels_like=self._control_temp(coordinator),
             )
             self.feeders[serial] = feeder
             feeder.async_start()
@@ -424,9 +429,35 @@ class KumoHub:
                 self.park_records,
                 options=options,
                 entity_id=self.remote_temp_mapping(serial).get(CONF_RT_ENTITY),
+                feels_like=self._control_temp(coordinator),
             )
             self.controllers[serial] = controller
             controller.async_start()
+
+    def _control_temp(self, coordinator: KumoDeviceCoordinator) -> ControlTemperature | None:
+        """The unit's shared ControlTemperature, built on first use when the option is on."""
+        serial = coordinator.serial
+        if (existing := self.control_temps.get(serial)) is not None or self._stopping:
+            return existing
+        mapping = self.remote_temp_mapping(serial)
+        entity_id = mapping.get(CONF_RT_ENTITY)
+        options = FeelsLikeOptions.from_options(mapping)
+        if not entity_id or not options.enabled:
+            return None
+        control = ControlTemperature(
+            self.hass, coordinator, entity_id, options, lambda: self._parked_mode(serial)
+        )
+        self.control_temps[serial] = control
+        return control
+
+    def _parked_mode(self, serial: str) -> HvacMode | None:
+        controller = self.controllers.get(serial)
+        return None if controller is None else controller.parked_mode
+
+    def feels_like(self, serial: str) -> ControlTemperature | None:
+        """Control temperature of serial; None when unmapped or the option is off."""
+        coordinator = self.coordinators.get(serial)
+        return None if coordinator is None else self._control_temp(coordinator)
 
     def control_options(self, serial: str) -> ControlOptions:
         """Smart control options for serial, else the all-units defaults."""

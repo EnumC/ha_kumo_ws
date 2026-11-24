@@ -5,7 +5,7 @@ import logging
 import math
 from collections.abc import Callable, Coroutine
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -30,6 +30,9 @@ from .coordinator import KumoDeviceCoordinator
 from .pykumo2.domain.commands import InjectRoomTemp, SetTempSource
 from .pykumo2.domain.enums import TempSource
 from .repairs import ISSUE_REMOTE_TEMP_LOST, async_clear_unit_issue, async_raise_unit_issue
+
+if TYPE_CHECKING:
+    from .feels_like import ControlTemperature
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,6 +66,17 @@ def state_celsius(state: State | None) -> float | None:
     if unit is None or not math.isfinite(value):
         return None
     return TemperatureConverter.convert(value, unit, UnitOfTemperature.CELSIUS)
+
+
+def state_percent(state: State | None) -> float | None:
+    """Numeric percentage of state within 0 to 100, or None when unusable."""
+    if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+        return None
+    try:
+        value = float(state.state)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) and 0.0 <= value <= 100.0 else None
 
 
 def reported_within(state: State | None, seconds: float) -> bool:
@@ -216,12 +230,16 @@ class RemoteTempFeeder:
         manage_source: bool,
         stale_after: float | None,
         lost_after: float,
+        feels_like: ControlTemperature | None = None,
     ) -> None:
         self._hass = hass
         self._entry = entry
         self._coordinator = coordinator
         self._records = records
         self.entity_id = entity_id
+        self._feels_like = feels_like
+        self._injected_dry = 0.0
+        self._injected_adjust = 0.0
         self._interval = max(float(interval), MIN_INTERVAL_S)
         self._manage_source = manage_source
         self._auto_stale = stale_after is None
@@ -250,6 +268,10 @@ class RemoteTempFeeder:
         self._unsubs.append(
             async_track_state_change_event(self._hass, [self.entity_id], self._on_state)
         )
+        if self._feels_like is not None and (humidity := self._feels_like.options.humidity_entity):
+            self._unsubs.append(
+                async_track_state_change_event(self._hass, [humidity], self._on_humidity)
+            )
         self._unsubs.append(
             async_track_time_interval(
                 self._hass,
@@ -268,7 +290,7 @@ class RemoteTempFeeder:
                 )
             )
             self._spawn(self._async_derive_stale_after(), "derive")
-        if self._value() is None:
+        if self._dry() is None:
             self._start_lost_timer()
         else:
             self._spawn(self._async_inject(), "inject")
@@ -287,8 +309,21 @@ class RemoteTempFeeder:
         await self._async_restore()
         async_clear_unit_issue(self._hass, ISSUE_REMOTE_TEMP_LOST, self._coordinator.serial)
 
-    def _value(self) -> float | None:
+    def _dry(self) -> float | None:
         return state_celsius(self._hass.states.get(self.entity_id))
+
+    def _adjust(self) -> float:
+        if self._feels_like is None:
+            return 0.0
+        self._feels_like.update()
+        return self._feels_like.adjust
+
+    @property
+    def injected_dry(self) -> float | None:
+        """Dry part of the last injected value while the unit uses an adjusted one, else None."""
+        if not self._injected_adjust or self._coordinator.data.temp_source is not TempSource.API:
+            return None
+        return self._injected_dry
 
     @property
     def stale_after(self) -> float:
@@ -330,6 +365,11 @@ class RemoteTempFeeder:
             async_clear_unit_issue(self._hass, ISSUE_REMOTE_TEMP_LOST, self._coordinator.serial)
         # Changes within the window coalesce; the latest value is sent when it closes.
         if self._unsub_debounce is None:
+            self._unsub_debounce = async_call_later(self._hass, DEBOUNCE_S, self._debounce_job)
+
+    @callback
+    def _on_humidity(self, _event: Event[EventStateChangedData]) -> None:
+        if not self._lost and self._unsub_debounce is None:
             self._unsub_debounce = async_call_later(self._hass, DEBOUNCE_S, self._debounce_job)
 
     @callback
@@ -379,7 +419,8 @@ class RemoteTempFeeder:
     async def _async_inject(self) -> None:
         coordinator = self._coordinator
         async with self._lock:
-            celsius = self._value()
+            celsius = self._dry()
+            adjust = self._adjust()
             if celsius is None or self._lost or self._stopping or not coordinator.link_is_local:
                 return
             current = coordinator.data.temp_source
@@ -402,7 +443,14 @@ class RemoteTempFeeder:
                 elif self._paused:
                     self._paused = False
                     self._managed = True
-                await coordinator.async_execute(InjectRoomTemp(celsius))
+                previous = self._injected_dry, self._injected_adjust
+                self._injected_dry, self._injected_adjust = celsius, adjust
+                try:
+                    await coordinator.async_execute(InjectRoomTemp(celsius + adjust))
+                except HomeAssistantError:
+                    self._injected_dry, self._injected_adjust = previous
+                    coordinator.async_update_listeners()
+                    raise
             except HomeAssistantError as err:
                 _LOGGER.debug("Remote temperature for %s not sent: %s", coordinator.serial, err)
 
