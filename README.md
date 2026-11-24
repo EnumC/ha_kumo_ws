@@ -87,6 +87,14 @@ The Kumo Cloud cannot accept a remote temperature, so a unit reached only throug
 - The tuning values are in the collapsed "Cloud steering" section of the unit's remote temperature options.
 - The setup flow asks for a sensor for each unit. A room sensor is recommended for ductless units, which otherwise measure the air returning into the unit, and it improves automatic off.
 
+### Feels-like control
+Feels-like control makes a unit with a mapped room sensor regulate on how warm the room feels instead of the dry temperature alone. Humid air feels warmer and dry air feels cooler, so the integration adds a humidity adjustment to the sensor temperature and uses the result wherever it would use the sensor temperature: the value sent to a local unit, the steered setpoint of a cloud-only unit, and smart control.
+- Feels-like control is off by default. It is turned on for each unit in the collapsed "Feels-like control" section of the unit's remote temperature options, and units without it behave exactly as before.
+- At the reference humidity (default 45%) the feels-like temperature equals the sensor temperature, so your setpoints keep their meaning. Above it the feels-like temperature is higher, and below it the feels-like temperature is lower. The adjustment is limited by the maximum adjustment (default 2 C) and smoothed over the smoothing time (default 10 min), so a short humidity spike does not move the setpoint.
+- The humidity comes from the Home Assistant humidity sensor chosen in the section. When that sensor has not reported for 3 hours or none is chosen, the unit's own humidity reading is used. When neither is available, the adjustment fades to zero over the smoothing time.
+- "Cooling only" applies the adjustment in Cool mode and in Auto mode while the unit is cooling. When the unit reports Auto without a direction, the last direction it reported is used. "Heating and cooling" applies it in Heat, Cool and Auto modes. Dry and fan modes always use the dry temperature.
+- When it is on, the unit gets a "Feels like" sensor, and the climate entity gets `feels_like` and `feels_like_adjust` attributes.
+
 ## HVAC action
 | Unit state | hvac_action |
 |---|---|
