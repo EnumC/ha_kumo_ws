@@ -258,6 +258,26 @@
               "warmup": "How long after power on or a mode change the unit's reading is ignored for learning.",
               "steady_band": "The room counts as near the target within this distance, and learning runs at the normal speed."
             }
+          },
+          "feels_like": {
+            "name": "Feels-like control",
+            "description": "Off by default. When it is on, the unit is controlled on a feels-like temperature that adds the effect of humidity to the sensor temperature, so humid air counts as warmer and dry air counts as cooler. At the reference humidity the feels-like temperature equals the sensor temperature, so your setpoints keep their meaning. Dry and fan modes always use the sensor temperature.",
+            "data": {
+              "fl_mode": "Feels-like control",
+              "fl_humidity_entity": "Humidity sensor",
+              "fl_ref_rh": "Reference humidity",
+              "fl_weight": "Weight",
+              "fl_max_adjust": "Maximum adjustment",
+              "fl_tau": "Smoothing time"
+            },
+            "data_description": {
+              "fl_mode": "Off uses the sensor temperature. Cooling only applies the adjustment in Cool, and in Auto while the unit is cooling. Heating and cooling applies it in Heat, Cool and Auto.",
+              "fl_humidity_entity": "Optional. When this sensor has not reported for 3 hours, the unit's own humidity reading is used. When neither is available, the adjustment fades to zero over the smoothing time.",
+              "fl_ref_rh": "The humidity at which the feels-like temperature equals the sensor temperature. Higher humidity raises the feels-like temperature and lower humidity lowers it.",
+              "fl_weight": "Scales the humidity effect. A weight of 1 applies the full difference in apparent temperature and 0 turns the effect off.",
+              "fl_max_adjust": "The largest amount by which the feels-like temperature may differ from the sensor temperature.",
+              "fl_tau": "How quickly the adjustment follows humidity changes, so a short humidity spike does not move the setpoint. A value of 0 applies changes immediately."
+            }
           }
         }
       },
@@ -412,6 +432,13 @@
         "9": "0x09 sub mode and fan stage",
         "6": "0x06 compressor frequency and compressor running (may lock the bus)"
       }
+    },
+    "fl_mode": {
+      "options": {
+        "off": "Off",
+        "cool": "Cooling only",
+        "heat_cool": "Heating and cooling"
+      }
     }
   },
   "entity": {
@@ -521,6 +548,9 @@
       },
       "setpoint_shift": {
         "name": "Setpoint shift"
+      },
+      "feels_like": {
+        "name": "Feels like"
       }
     },
     "number": {

@@ -59,6 +59,12 @@ from .const import (
     CONF_CN105_INTERVAL,
     CONF_CONNECTION_MODE,
     CONF_FAN_PARK,
+    CONF_FL_HUMIDITY,
+    CONF_FL_MODE,
+    CONF_FL_REF_RH,
+    CONF_FL_SECTION,
+    CONF_FL_TAU,
+    CONF_FL_WEIGHT,
     CONF_FP_DEFAULTS,
     CONF_FP_ENABLED,
     CONF_FP_SMART_FAN,
@@ -85,6 +91,11 @@ from .const import (
     DEFAULT_RT_INTERVAL,
     DEFAULT_RT_LOST_AFTER,
     DOMAIN,
+    FL_KEYS,
+    FL_LIMITS,
+    FL_MODES,
+    FL_OFF,
+    FL_TEMPERATURES,
     FP_LIMITS,
     FP_MINUTES,
     FP_SECTIONS,
@@ -1084,6 +1095,7 @@ class KumoOptionsFlow(OptionsFlowWithReload):
                         key: _control_value(key, value, unit)
                         for key, value in user_input[CONF_RS_SECTION].items()
                     }
+                entry |= _feels_like_options(user_input[CONF_FL_SECTION], unit)
                 mapping[self._serial] = entry
             else:
                 mapping.pop(self._serial, None)
@@ -1110,12 +1122,20 @@ class KumoOptionsFlow(OptionsFlowWithReload):
                 vol.Schema({vol.Required(key): _control_selector(key, unit) for key in RS_KEYS}),
                 {"collapsed": True},
             )
+        fields[vol.Required(CONF_FL_SECTION)] = section(
+            _feels_like_schema(unit), {"collapsed": True}
+        )
         schema = vol.Schema(fields)
         suggested: dict[str, Any] = {
             CONF_RT_ENTITY: existing.get(CONF_RT_ENTITY),
             CONF_RT_INTERVAL: existing.get(CONF_RT_INTERVAL, DEFAULT_RT_INTERVAL),
             CONF_RT_MANAGE_SOURCE: existing.get(CONF_RT_MANAGE_SOURCE, True),
             CONF_RS_SECTION: {key: _control_display(key, existing, unit) for key in RS_KEYS},
+            CONF_FL_SECTION: {
+                CONF_FL_MODE: existing.get(CONF_FL_MODE, FL_OFF),
+                CONF_FL_HUMIDITY: existing.get(CONF_FL_HUMIDITY),
+                **{key: _control_display(key, existing, unit) for key in FL_KEYS},
+            },
             CONF_RT_STALE_AUTO: CONF_RT_STALE_AFTER not in existing,
             CONF_RT_STALE_AFTER: round(existing.get(CONF_RT_STALE_AFTER, auto) / 60),
             CONF_RT_LOST_AFTER: round(existing.get(CONF_RT_LOST_AFTER, DEFAULT_RT_LOST_AFTER) / 60),
@@ -1346,15 +1366,52 @@ def _delta(celsius: float, unit: str) -> float:
     return round(TemperatureDeltaConverter.convert(celsius, UnitOfTemperature.CELSIUS, unit), 2)
 
 
-_LIMITS = {**FP_LIMITS, **RS_LIMITS}
-_TEMPERATURES = FP_TEMPERATURES | RS_TEMPERATURES
-_MINUTES = FP_MINUTES | RS_MINUTES
+_LIMITS = {**FP_LIMITS, **RS_LIMITS, **FL_LIMITS}
+_TEMPERATURES = FP_TEMPERATURES | RS_TEMPERATURES | FL_TEMPERATURES
+_MINUTES = FP_MINUTES | RS_MINUTES | {CONF_FL_TAU}
+_PLAIN: dict[str, NumberSelectorConfig] = {
+    CONF_FL_REF_RH: NumberSelectorConfig(step=1, unit_of_measurement="%"),
+    CONF_FL_WEIGHT: NumberSelectorConfig(step=0.05),
+}
+
+
+def _feels_like_schema(unit: str) -> vol.Schema:
+    fields: dict[vol.Marker, Any] = {
+        vol.Required(CONF_FL_MODE): SelectSelector(
+            SelectSelectorConfig(
+                options=list(FL_MODES),
+                translation_key=CONF_FL_MODE,
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        ),
+        vol.Optional(CONF_FL_HUMIDITY): EntitySelector(
+            EntitySelectorConfig(domain="sensor", device_class=SensorDeviceClass.HUMIDITY)
+        ),
+    }
+    fields |= {vol.Required(key): _control_selector(key, unit) for key in FL_KEYS}
+    return vol.Schema(fields)
+
+
+def _feels_like_options(form: Mapping[str, Any], unit: str) -> dict[str, Any]:
+    """Flat stored feels-like keys; none while the mode is off."""
+    mode = form.get(CONF_FL_MODE, FL_OFF)
+    if mode not in FL_MODES or mode == FL_OFF:
+        return {}
+    stored: dict[str, Any] = {CONF_FL_MODE: mode}
+    if humidity := form.get(CONF_FL_HUMIDITY):
+        stored[CONF_FL_HUMIDITY] = humidity
+    stored |= {key: _control_value(key, form[key], unit) for key in FL_KEYS if key in form}
+    return stored
 
 
 def _control_selector(key: str, unit: str) -> BooleanSelector | NumberSelector:
     if key not in _LIMITS:
         return BooleanSelector()
     _, low, high = _LIMITS[key]
+    if key in _PLAIN:
+        return NumberSelector(
+            NumberSelectorConfig(min=low, max=high, mode=NumberSelectorMode.BOX, **_PLAIN[key])
+        )
     if key in _TEMPERATURES:
         return NumberSelector(
             NumberSelectorConfig(
@@ -1383,6 +1440,8 @@ def _control_display(key: str, stored: Mapping[str, Any], unit: str) -> Any:
     if key not in _LIMITS:
         return bool(stored.get(key, key == CONF_RS_TRIM))
     value = float(stored.get(key, _LIMITS[key][0]))
+    if key in _PLAIN:
+        return round(value, 2)
     if key in _TEMPERATURES:
         return _delta(value, unit)
     return round(value / 60) if key in _MINUTES else round(value)
@@ -1392,9 +1451,11 @@ def _control_value(key: str, value: Any, unit: str) -> Any:
     """Form value to the stored unit: Celsius or seconds."""
     if key not in _LIMITS:
         return bool(value)
+    if key in _PLAIN:
+        return round(float(value), 2)
     if key in _TEMPERATURES:
         return round(
-            TemperatureDeltaConverter.convert(float(value), unit, UnitOfTemperature.CELSIUS), 2
+            TemperatureDeltaConverter.convert(float(value), unit, UnitOfTemperature.CELSIUS), 4
         )
     return round(float(value) * 60) if key in _MINUTES else round(float(value))
 
