@@ -101,7 +101,7 @@ class KumoClimate(KumoEntity, ClimateEntity):
 
     _attr_name = None
     _attr_translation_key = "kumo"
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
 
     def __init__(self, coordinator: KumoDeviceCoordinator) -> None:
         super().__init__(coordinator)
@@ -184,7 +184,7 @@ class KumoClimate(KumoEntity, ClimateEntity):
         return features
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         if (steerer := self._steerer) is not None and (remote := steerer.remote_temp) is not None:
             return remote
         return self.state_data.room_temp
@@ -194,7 +194,7 @@ class KumoClimate(KumoEntity, ClimateEntity):
         return self.state_data.effective_humidity
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         (heat, cool), mode = self._targets(), self._mode
         if mode is HvacMode.HEAT:
             return heat
@@ -205,11 +205,11 @@ class KumoClimate(KumoEntity, ClimateEntity):
         return None
 
     @property
-    def target_temperature_low(self) -> float | None:
+    def native_target_temperature_low(self) -> float | None:
         return self._targets()[0] if self._mode is HvacMode.AUTO else None
 
     @property
-    def target_temperature_high(self) -> float | None:
+    def native_target_temperature_high(self) -> float | None:
         return self._targets()[1] if self._mode is HvacMode.AUTO else None
 
     def _range(self) -> SetpointRange:
