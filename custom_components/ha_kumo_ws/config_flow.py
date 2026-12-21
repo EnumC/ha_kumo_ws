@@ -24,7 +24,6 @@ from homeassistant.core import callback
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.selector import (
     BooleanSelector,
     EntitySelector,
@@ -41,7 +40,6 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
-from homeassistant.util.ssl import SSL_ALPN_HTTP11_HTTP2
 from homeassistant.util.unit_conversion import TemperatureDeltaConverter
 
 from .adapters import (
@@ -51,6 +49,7 @@ from .adapters import (
     SignedProber,
     async_discover_addresses,
 )
+from .cloud_client import cloud_http_client
 from .const import (
     CN105_CODES,
     CONF_CIDRS,
@@ -251,7 +250,7 @@ def _cn105_options(user_input: Mapping[str, Any]) -> dict[str, Any]:
 def _cloud_client(
     flow: ConfigFlow, login: Mapping[str, str], clock: SystemClock, ledger: CloudCallLedger
 ) -> tuple[CloudRestClient, TokenManager]:
-    client = get_async_client(flow.hass, alpn_protocols=SSL_ALPN_HTTP11_HTTP2)
+    client = cloud_http_client(flow.hass)
     rest = CloudRestClient(client, ledger, clock)
     tokens = TokenManager(rest, login[CONF_USERNAME], login[CONF_PASSWORD], clock)
     rest.bind_tokens(tokens)

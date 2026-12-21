@@ -14,8 +14,6 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
-from homeassistant.helpers.httpx_client import get_async_client
-from homeassistant.util.ssl import SSL_ALPN_HTTP11_HTTP2
 
 from .adapters import (
     CloudInventory,
@@ -26,6 +24,7 @@ from .adapters import (
     ZoneRecord,
     async_default_cidrs,
 )
+from .cloud_client import cloud_http_client
 from .cn105_task import Cn105Poller
 from .const import (
     CN105_CODES,
@@ -152,7 +151,7 @@ class KumoHub:
         self.leases: CloudLeaseManager | None = None
         if self.has_cloud:
             assert username is not None and password is not None
-            client = get_async_client(hass, alpn_protocols=SSL_ALPN_HTTP11_HTTP2)
+            client = cloud_http_client(hass)
             self.rest = CloudRestClient(client, self.ledger, self.clock)
             self.tokens = TokenManager(self.rest, username, password, self.clock)
             self.rest.bind_tokens(self.tokens)
