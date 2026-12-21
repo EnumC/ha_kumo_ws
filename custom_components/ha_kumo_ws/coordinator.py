@@ -266,7 +266,9 @@ class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         if firmware is None or firmware == self._sw_version:
             return
         registry = dr.async_get(self.hass)
-        entry = registry.async_get_device(identifiers={(DOMAIN, self.serial)})
+        entry = registry.async_get_device_by_identifier(
+            (DOMAIN, self.serial), self.config_entry.entry_id
+        )
         if entry is None:
             return
         if entry.sw_version != firmware:

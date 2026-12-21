@@ -692,7 +692,9 @@ class KumoHub:
             if device.name != known.name or (device.model and device.model != known.model):
                 known.name = device.name
                 known.model = device.model or known.model
-                entry = registry.async_get_device(identifiers={(DOMAIN, serial)})
+                entry = registry.async_get_device_by_identifier(
+                    (DOMAIN, serial), self.entry.entry_id
+                )
                 if entry is not None:
                     registry.async_update_device(entry.id, name=known.name, model=known.model)
 
