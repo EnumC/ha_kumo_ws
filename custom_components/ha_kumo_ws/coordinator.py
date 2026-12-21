@@ -55,7 +55,9 @@ _LOGGER = logging.getLogger(__name__)
 LOCAL_LINK_STATES = frozenset({LinkState.LOCAL_OK, LinkState.LOCAL_DEGRADED, LinkState.RECOVERING})
 SLOW_NODE_S = 300.0
 PROFILE_NODE_S = 86400.0
-CLOUD_META_KEYS = frozenset({"name", "model_number", "connected", "error_code", "link_state"})
+CLOUD_META_KEYS = frozenset(
+    {"name", "model_number", "connected", "error_code", "idu_comm_error", "link_state"}
+)
 
 type CommandBuilder = Callable[[DeviceState], Command]
 

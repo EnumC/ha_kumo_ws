@@ -431,7 +431,7 @@
         "name": "Wi-Fi signal"
       },
       "two_figures_code": {
-        "name": "Error code"
+        "name": "Two-figure code"
       },
       "active_transport": {
         "name": "Active connection",
@@ -537,6 +537,9 @@
       },
       "local_reachable": {
         "name": "Local connection"
+      },
+      "indoor_unit_communication": {
+        "name": "Indoor unit communication"
       },
       "cloud_connected": {
         "name": "Kumo Cloud connection"

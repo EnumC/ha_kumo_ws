@@ -42,6 +42,8 @@ _STRS = {
     "modelNumber": "model_number",
     "firmwareVersion": "firmware_version",
 }
+# Indoor-unit fault flag from device_status_v2 (and any payload that carries it).
+_BOOLS = {"hasIduCommunicationError": "idu_comm_error"}
 _DISPLAY = {
     "filter": "filter_dirty",
     "defrost": "defrost",
@@ -109,8 +111,11 @@ class CloudCodec:
             case "device_update":
                 return serial, self.decode_device(payload)
             case "device_status_v2":
+                values = _scalars(payload)
                 status = as_str(payload.get("status"))
-                return serial, {} if status is None else {"connected": status == "connected"}
+                if status is not None:
+                    values["connected"] = status == "connected"
+                return serial, values
             case "adapter_update":
                 return serial, self.decode_adapter(payload)[0]
         _LOGGER.debug("Ignoring socket event %s", event)
@@ -220,4 +225,8 @@ def _scalars(payload: Mapping[str, Any]) -> dict[str, Any]:
         text = as_str(payload.get(key))
         if text is not None:
             values[field] = text
+    for key, field in _BOOLS.items():
+        flag = as_bool(payload.get(key))
+        if flag is not None:
+            values[field] = flag
     return values

@@ -40,7 +40,7 @@ Alternatively, add this repo manually in HACS:
 - NEW (local required): Selectable temperature source (on device thermistor, wireless sensor (PAC-USWHS003-TH-1, must pair in official app first), or from a Home Assistant sensor entity). Home Assistant sensor entity will also be available without local creds in a future update, so stay tuned!
 - NEW: Smart control (dynamic fan control, automatic off and resume). See below.
 - NEW: hvac_action from the unit's real states (standby, defrost, hot adjust, and CN105 sub mode and compressor flag when enabled). See below.
-- Exposes RSSI, error codes, serial number, and model number for each device.
+- Exposes RSSI, the Kumo two-figure code, serial number, and model number for each device, plus an indoor unit communication fault sensor on cloud setups.
 
 ## Smart control
 

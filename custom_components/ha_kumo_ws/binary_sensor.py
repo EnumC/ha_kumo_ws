@@ -54,6 +54,14 @@ BINARY_SENSORS: tuple[KumoBinarySensorDescription, ...] = (
         always_available=True,
     ),
     KumoBinarySensorDescription(
+        key="indoor_unit_communication",
+        translation_key="indoor_unit_communication",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        is_on_fn=lambda c: c.data.idu_comm_error,
+        cloud_only=True,
+    ),
+    KumoBinarySensorDescription(
         key="cloud_connected",
         translation_key="cloud_connected",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,

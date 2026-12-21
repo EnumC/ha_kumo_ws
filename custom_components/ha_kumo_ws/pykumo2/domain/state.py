@@ -70,6 +70,7 @@ class DeviceState:
     run_state: str | None = None
     room_temp_offset: float | None = None
     error_code: str | None = None
+    idu_comm_error: bool | None = None
     sensors: tuple[WirelessSensor, ...] = ()
     cn105: Cn105Telemetry | None = None
     connected: bool | None = None
