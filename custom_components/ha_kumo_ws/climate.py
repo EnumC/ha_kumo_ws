@@ -34,6 +34,7 @@ from .pykumo2.domain.commands import (
     SetVane,
 )
 from .pykumo2.domain.enums import FanSpeed, HvacMode, VaneDirection
+from .pykumo2.domain.fahrenheit import c_to_f, f_to_c
 from .pykumo2.domain.state import DeviceState
 from .remote_steer import SetpointSteerer
 from .smart_control import SMART_FAN_MODE, SmartController
@@ -109,8 +110,23 @@ class KumoClimate(KumoEntity, ClimateEntity):
         option = coordinator.config_entry.options.get(CONF_TARGET_TEMP_STEP, "auto")
         whole = option == "whole" or (option == "auto" and fahrenheit)
         self._attr_target_temperature_step = 1.0 if whole else 0.5
-        if whole and fahrenheit:
+        # Whole Fahrenheit degrees go through Mitsubishi's own table, as in the Comfort app.
+        self._mitsubishi_f = whole and fahrenheit
+        if self._mitsubishi_f:
             self._attr_precision = PRECISION_WHOLE
+            self._attr_native_temperature_unit = UnitOfTemperature.FAHRENHEIT
+
+    def _shown(self, celsius: float | None) -> float | None:
+        """A unit temperature in the entity's native unit."""
+        if celsius is None or not self._mitsubishi_f:
+            return celsius
+        return c_to_f(celsius)
+
+    def _to_unit(self, value: float | None) -> float | None:
+        """A requested temperature in the unit's Celsius."""
+        if value is None or not self._mitsubishi_f:
+            return value
+        return f_to_c(value)
 
     @property
     def _modes(self) -> frozenset[HvacMode]:
@@ -186,8 +202,8 @@ class KumoClimate(KumoEntity, ClimateEntity):
     @property
     def native_current_temperature(self) -> float | None:
         if (steerer := self._steerer) is not None and (remote := steerer.remote_temp) is not None:
-            return remote
-        return self.state_data.room_temp
+            return self._shown(remote)
+        return self._shown(self.state_data.room_temp)
 
     @property
     def current_humidity(self) -> float | None:
@@ -197,20 +213,20 @@ class KumoClimate(KumoEntity, ClimateEntity):
     def native_target_temperature(self) -> float | None:
         (heat, cool), mode = self._targets(), self._mode
         if mode is HvacMode.HEAT:
-            return heat
+            return self._shown(heat)
         if mode is HvacMode.COOL or (
             mode is HvacMode.DRY and self.coordinator.capabilities.uses_setpoint_in_dry
         ):
-            return cool
+            return self._shown(cool)
         return None
 
     @property
     def native_target_temperature_low(self) -> float | None:
-        return self._targets()[0] if self._mode is HvacMode.AUTO else None
+        return self._shown(self._targets()[0]) if self._mode is HvacMode.AUTO else None
 
     @property
     def native_target_temperature_high(self) -> float | None:
-        return self._targets()[1] if self._mode is HvacMode.AUTO else None
+        return self._shown(self._targets()[1]) if self._mode is HvacMode.AUTO else None
 
     def _range(self) -> SetpointRange:
         caps, mode = self.coordinator.capabilities, self._mode
@@ -226,11 +242,13 @@ class KumoClimate(KumoEntity, ClimateEntity):
 
     @property
     def min_temp(self) -> float:
-        return self._range().low
+        low = self._range().low
+        return c_to_f(low) if self._mitsubishi_f else low
 
     @property
     def max_temp(self) -> float:
-        return self._range().high
+        high = self._range().high
+        return c_to_f(high) if self._mitsubishi_f else high
 
     @property
     def fan_modes(self) -> list[str]:
@@ -277,9 +295,9 @@ class KumoClimate(KumoEntity, ClimateEntity):
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Setpoints for the target (or current) mode; a mode change goes first."""
-        temp = kwargs.get(ATTR_TEMPERATURE)
-        low = kwargs.get(ATTR_TARGET_TEMP_LOW)
-        high = kwargs.get(ATTR_TARGET_TEMP_HIGH)
+        temp = self._to_unit(kwargs.get(ATTR_TEMPERATURE))
+        low = self._to_unit(kwargs.get(ATTR_TARGET_TEMP_LOW))
+        high = self._to_unit(kwargs.get(ATTR_TARGET_TEMP_HIGH))
         hvac_mode: HVACMode | None = kwargs.get(ATTR_HVAC_MODE)
         if temp is None and low is None and high is None:
             if hvac_mode is not None:
