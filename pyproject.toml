@@ -26,6 +26,14 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["."]
 
+[tool.coverage.run]
+source = ["custom_components/ha_kumo_ws/pykumo2"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+
 [tool.ruff]
 target-version = "py313"
 line-length = 100
