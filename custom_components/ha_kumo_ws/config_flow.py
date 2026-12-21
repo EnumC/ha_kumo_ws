@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import replace
 from typing import Any
 
-import voluptuous as vol
+import probatio
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
@@ -130,12 +130,12 @@ MAX_SCAN_ADDRESSES = 1024
 MAX_SUMMARY_ITEMS = 10
 MODES = ["auto", "local_only", "cloud_only"]
 
-LOGIN_SCHEMA = vol.Schema(
+LOGIN_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONF_USERNAME): TextSelector(
+        probatio.Required(CONF_USERNAME): TextSelector(
             TextSelectorConfig(type=TextSelectorType.EMAIL, autocomplete="username")
         ),
-        vol.Required(CONF_PASSWORD): TextSelector(
+        probatio.Required(CONF_PASSWORD): TextSelector(
             TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="current-password")
         ),
     }
@@ -210,11 +210,11 @@ def _usable(unit: UnitCredentials) -> bool:
     return True
 
 
-def _cn105_schema() -> vol.Schema:
-    return vol.Schema(
+def _cn105_schema() -> probatio.Schema:
+    return probatio.Schema(
         {
-            vol.Required(CONF_CN105_ENABLED, default=False): BooleanSelector(),
-            vol.Optional(
+            probatio.Required(CONF_CN105_ENABLED, default=False): BooleanSelector(),
+            probatio.Optional(
                 CONF_CN105_CODES, default=[str(code) for code in DEFAULT_CN105_CODES]
             ): SelectSelector(
                 SelectSelectorConfig(
@@ -227,11 +227,11 @@ def _cn105_schema() -> vol.Schema:
     )
 
 
-def _control_defaults_schema() -> vol.Schema:
-    return vol.Schema(
+def _control_defaults_schema() -> probatio.Schema:
+    return probatio.Schema(
         {
-            vol.Required(CONF_FP_SMART_FAN, default=False): BooleanSelector(),
-            vol.Required(CONF_FP_ENABLED, default=False): BooleanSelector(),
+            probatio.Required(CONF_FP_SMART_FAN, default=False): BooleanSelector(),
+            probatio.Required(CONF_FP_ENABLED, default=False): BooleanSelector(),
         }
     )
 
@@ -390,8 +390,8 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
                         await self.async_set_unique_id(uid)
                         self._abort_if_unique_id_configured()
                     return await self.async_step_discover()
-        schema = vol.Schema(
-            {vol.Required(CONF_BACKUP): MULTILINE, vol.Optional(CONF_CIDRS): CIDR_LIST}
+        schema = probatio.Schema(
+            {probatio.Required(CONF_BACKUP): MULTILINE, probatio.Optional(CONF_CIDRS): CIDR_LIST}
         )
         suggested = {CONF_CIDRS: user_input.get(CONF_CIDRS)} if user_input else None
         return self.async_show_form(
@@ -444,9 +444,9 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
                     for serial, unit in self._units.items()
                 }
                 return await self._async_finish_units()
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Optional(
+                probatio.Optional(
                     serial,
                     description={"suggested_value": self._addresses.get(serial) or unit.address},
                 ): str
@@ -528,8 +528,8 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             return self.async_show_form(
                 step_id="remote_sensors",
-                data_schema=vol.Schema(
-                    {vol.Optional(label): selector for label in self._unit_labels.values()}
+                data_schema=probatio.Schema(
+                    {probatio.Optional(label): selector for label in self._unit_labels.values()}
                 ),
                 last_step=False,
             )
@@ -610,8 +610,12 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
             if self._method is SetupMethod.CLOUD_FETCH:
                 return await self.async_step_fetch_credentials()
             return await self._async_ask_control(self._async_create_cloud_entry)
-        schema = vol.Schema(
-            {vol.Optional(CONF_SITE_IDS, default=list(self._sites)): cv.multi_select(self._sites)}
+        schema = probatio.Schema(
+            {
+                probatio.Optional(CONF_SITE_IDS, default=list(self._sites)): cv.multi_select(
+                    self._sites
+                )
+            }
         )
         return self.async_show_form(
             step_id="sites",
@@ -663,9 +667,9 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
             if self._units:
                 return await self.async_step_discover()
             return await self._async_ask_control(self._async_create_fetch_entry)
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(CONF_ACTION, default="retry"): SelectSelector(
+                probatio.Required(CONF_ACTION, default="retry"): SelectSelector(
                     SelectSelectorConfig(
                         options=["retry", "continue", "abort"], translation_key="fetch_action"
                     )
@@ -700,7 +704,7 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_update_reload_and_abort(entry, data_updates=user_input)
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=vol.Schema({vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR}),
+            data_schema=probatio.Schema({probatio.Required(CONF_PASSWORD): PASSWORD_SELECTOR}),
             description_placeholders={"username": entry.data[CONF_USERNAME]},
             errors=errors,
         )
@@ -864,23 +868,23 @@ class KumoOptionsFlow(OptionsFlowWithReload):
         current = self._current()
         if user_input is not None:
             return self.async_create_entry(data={**current, **user_input})
-        schema: dict[vol.Marker, Any] = {}
+        schema: dict[probatio.Marker, Any] = {}
         modes = self._modes()
         if len(modes) > 1:
-            schema[vol.Required(CONF_CONNECTION_MODE)] = SelectSelector(
+            schema[probatio.Required(CONF_CONNECTION_MODE)] = SelectSelector(
                 SelectSelectorConfig(options=modes, translation_key="connection_mode")
             )
-        schema[vol.Required(CONF_POLL_INTERVAL)] = vol.All(
-            _seconds(MIN_POLL_INTERVAL, MAX_POLL_INTERVAL), vol.Coerce(int)
+        schema[probatio.Required(CONF_POLL_INTERVAL)] = probatio.All(
+            _seconds(MIN_POLL_INTERVAL, MAX_POLL_INTERVAL), probatio.Coerce(int)
         )
         if self._has_cloud:
-            schema[vol.Required(CONF_SOCKET_IDLE_DISCONNECT)] = vol.All(
-                _seconds(60, 3600), vol.Coerce(int)
+            schema[probatio.Required(CONF_SOCKET_IDLE_DISCONNECT)] = probatio.All(
+                _seconds(60, 3600), probatio.Coerce(int)
             )
-            schema[vol.Required(CONF_REFRESH_ON_CONNECT)] = BooleanSelector()
+            schema[probatio.Required(CONF_REFRESH_ON_CONNECT)] = BooleanSelector()
         return self.async_show_form(
             step_id="connection",
-            data_schema=self.add_suggested_values_to_schema(vol.Schema(schema), current),
+            data_schema=self.add_suggested_values_to_schema(probatio.Schema(schema), current),
         )
 
     async def async_step_network(
@@ -900,15 +904,17 @@ class KumoOptionsFlow(OptionsFlowWithReload):
                     self._serial = serial
                     return await self.async_step_network_pin()
                 return await self._async_network_done()
-        schema: dict[vol.Marker, Any] = {vol.Optional(CONF_CIDRS): CIDR_LIST}
+        schema: dict[probatio.Marker, Any] = {probatio.Optional(CONF_CIDRS): CIDR_LIST}
         if units := await self._async_unit_options():
-            schema[vol.Optional(CONF_UNIT)] = SelectSelector(SelectSelectorConfig(options=units))
-        schema[vol.Required(CONF_RESCAN, default=False)] = BooleanSelector()
+            schema[probatio.Optional(CONF_UNIT)] = SelectSelector(
+                SelectSelectorConfig(options=units)
+            )
+        schema[probatio.Required(CONF_RESCAN, default=False)] = BooleanSelector()
         pins = [f"{s} = {ip}" for s, ip in sorted(current[CONF_IP_OVERRIDES].items())]
         return self.async_show_form(
             step_id="network",
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(schema), {CONF_CIDRS: current[CONF_CIDRS]}
+                probatio.Schema(schema), {CONF_CIDRS: current[CONF_CIDRS]}
             ),
             errors=errors,
             description_placeholders={"pins": _summarize(pins)},
@@ -934,9 +940,9 @@ class KumoOptionsFlow(OptionsFlowWithReload):
                 return await self._async_network_done()
         service = await self._async_credentials()
         unit = service.get(self._serial)
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Optional(
+                probatio.Optional(
                     CONF_ADDRESS, description={"suggested_value": overrides.get(self._serial)}
                 ): str
             }
@@ -993,7 +999,7 @@ class KumoOptionsFlow(OptionsFlowWithReload):
             return self.async_create_entry(data=self._options)
         return self.async_show_form(
             step_id="rescan_result",
-            data_schema=vol.Schema({}),
+            data_schema=probatio.Schema({}),
             description_placeholders=self._report,
         )
 
@@ -1004,9 +1010,9 @@ class KumoOptionsFlow(OptionsFlowWithReload):
         current = self._current()
         if user_input is not None:
             return self.async_create_entry(data={**current, **user_input})
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(CONF_TARGET_TEMP_STEP): SelectSelector(
+                probatio.Required(CONF_TARGET_TEMP_STEP): SelectSelector(
                     SelectSelectorConfig(
                         options=list(TARGET_TEMP_STEPS),
                         mode=SelectSelectorMode.LIST,
@@ -1031,7 +1037,7 @@ class KumoOptionsFlow(OptionsFlowWithReload):
                 }
             )
         schema = _cn105_schema().extend(
-            {vol.Required(CONF_CN105_INTERVAL): _seconds(MIN_CN105_INTERVAL, 3600)}
+            {probatio.Required(CONF_CN105_INTERVAL): _seconds(MIN_CN105_INTERVAL, 3600)}
         )
         suggested = {**current, CONF_CN105_CODES: [str(c) for c in current[CONF_CN105_CODES]]}
         return self.async_show_form(
@@ -1055,8 +1061,8 @@ class KumoOptionsFlow(OptionsFlowWithReload):
         units = [SelectOptionDict(value=serial, label=label) for serial, label in labels.items()]
         return self.async_show_form(
             step_id="remote_temp",
-            data_schema=vol.Schema(
-                {vol.Required(CONF_UNIT): SelectSelector(SelectSelectorConfig(options=units))}
+            data_schema=probatio.Schema(
+                {probatio.Required(CONF_UNIT): SelectSelector(SelectSelectorConfig(options=units))}
             ),
             description_placeholders={"mapped": _summarize(mapped)},
         )
@@ -1094,23 +1100,27 @@ class KumoOptionsFlow(OptionsFlowWithReload):
         if entity_id := existing.get(CONF_RT_ENTITY):
             gap = await async_longest_report_gap(self.hass, entity_id)
         auto = auto_stale_after(gap)
-        fields: dict[vol.Marker, Any] = {
-            vol.Optional(CONF_RT_ENTITY): EntitySelector(
+        fields: dict[probatio.Marker, Any] = {
+            probatio.Optional(CONF_RT_ENTITY): EntitySelector(
                 EntitySelectorConfig(domain="sensor", device_class=SensorDeviceClass.TEMPERATURE)
             )
         }
         if self._local_capable:
-            fields[vol.Required(CONF_RT_INTERVAL)] = _seconds(5, 300)
-            fields[vol.Required(CONF_RT_MANAGE_SOURCE)] = BooleanSelector()
-        fields[vol.Required(CONF_RT_STALE_AUTO)] = BooleanSelector()
-        fields[vol.Required(CONF_RT_STALE_AFTER)] = _minutes(RT_STALE_MIN // 60, RT_STALE_MAX // 60)
-        fields[vol.Required(CONF_RT_LOST_AFTER)] = _minutes(1, 120)
+            fields[probatio.Required(CONF_RT_INTERVAL)] = _seconds(5, 300)
+            fields[probatio.Required(CONF_RT_MANAGE_SOURCE)] = BooleanSelector()
+        fields[probatio.Required(CONF_RT_STALE_AUTO)] = BooleanSelector()
+        fields[probatio.Required(CONF_RT_STALE_AFTER)] = _minutes(
+            RT_STALE_MIN // 60, RT_STALE_MAX // 60
+        )
+        fields[probatio.Required(CONF_RT_LOST_AFTER)] = _minutes(1, 120)
         if self._has_cloud:
-            fields[vol.Required(CONF_RS_SECTION)] = section(
-                vol.Schema({vol.Required(key): _control_selector(key, unit) for key in RS_KEYS}),
+            fields[probatio.Required(CONF_RS_SECTION)] = section(
+                probatio.Schema(
+                    {probatio.Required(key): _control_selector(key, unit) for key in RS_KEYS}
+                ),
                 {"collapsed": True},
             )
-        schema = vol.Schema(fields)
+        schema = probatio.Schema(fields)
         suggested: dict[str, Any] = {
             CONF_RT_ENTITY: existing.get(CONF_RT_ENTITY),
             CONF_RT_INTERVAL: existing.get(CONF_RT_INTERVAL, DEFAULT_RT_INTERVAL),
@@ -1153,7 +1163,7 @@ class KumoOptionsFlow(OptionsFlowWithReload):
         ]
         choices = [SelectOptionDict(value=serial, label=label) for serial, label in labels.items()]
         schema = _control_defaults_schema().extend(
-            {vol.Optional(CONF_UNIT): SelectSelector(SelectSelectorConfig(options=choices))}
+            {probatio.Optional(CONF_UNIT): SelectSelector(SelectSelectorConfig(options=choices))}
         )
         return self.async_show_form(
             step_id="fan_park",
@@ -1186,14 +1196,16 @@ class KumoOptionsFlow(OptionsFlowWithReload):
                 parks.pop(self._serial, None)
             return self.async_create_entry(data={**current, CONF_FAN_PARK: parks})
         existing = parks.get(self._serial, defaults)
-        fields: dict[vol.Marker, Any] = {
-            vol.Optional(CONF_FP_USE_DEFAULTS, default=False): BooleanSelector()
+        fields: dict[probatio.Marker, Any] = {
+            probatio.Optional(CONF_FP_USE_DEFAULTS, default=False): BooleanSelector()
         }
         for name, keys in FP_SECTIONS.items():
-            fields[vol.Required(name)] = section(
-                vol.Schema({vol.Required(key): _control_selector(key, unit) for key in keys})
+            fields[probatio.Required(name)] = section(
+                probatio.Schema(
+                    {probatio.Required(key): _control_selector(key, unit) for key in keys}
+                )
             )
-        schema = vol.Schema(fields)
+        schema = probatio.Schema(fields)
         suggested: dict[str, Any] = {
             CONF_FP_USE_DEFAULTS: self._serial not in parks,
             **{
@@ -1226,7 +1238,7 @@ class KumoOptionsFlow(OptionsFlowWithReload):
         self._export = "backup"
         if user_input is not None:
             return await self.async_step_credentials_copy()
-        return self.async_show_form(step_id="view_credentials", data_schema=vol.Schema({}))
+        return self.async_show_form(step_id="view_credentials", data_schema=probatio.Schema({}))
 
     async def async_step_export_kumo_cache(
         self, user_input: dict[str, Any] | None = None
@@ -1235,7 +1247,7 @@ class KumoOptionsFlow(OptionsFlowWithReload):
         self._export = "kumo_cache"
         if user_input is not None:
             return await self.async_step_credentials_copy()
-        return self.async_show_form(step_id="export_kumo_cache", data_schema=vol.Schema({}))
+        return self.async_show_form(step_id="export_kumo_cache", data_schema=probatio.Schema({}))
 
     async def async_step_credentials_copy(
         self, user_input: dict[str, Any] | None = None
@@ -1248,8 +1260,8 @@ class KumoOptionsFlow(OptionsFlowWithReload):
             text, fmt = service.export_backup(), "ha_kumo_ws backup"
         else:
             text, fmt = service.export_kumo_cache(), "kumo_cache"
-        schema = vol.Schema(
-            {vol.Optional(CONF_BACKUP, description={"suggested_value": text}): MULTILINE}
+        schema = probatio.Schema(
+            {probatio.Optional(CONF_BACKUP, description={"suggested_value": text}): MULTILINE}
         )
         return self.async_show_form(
             step_id="credentials_copy",
@@ -1278,7 +1290,7 @@ class KumoOptionsFlow(OptionsFlowWithReload):
             errors["base"] = "invalid_backup" if "import" in report.rejected else "no_units"
         return self.async_show_form(
             step_id="import_credentials",
-            data_schema=vol.Schema({vol.Required(CONF_BACKUP): MULTILINE}),
+            data_schema=probatio.Schema({probatio.Required(CONF_BACKUP): MULTILINE}),
             errors=errors,
         )
 
@@ -1290,7 +1302,7 @@ class KumoOptionsFlow(OptionsFlowWithReload):
             return self._finish_unchanged()
         return self.async_show_form(
             step_id="import_result",
-            data_schema=vol.Schema({}),
+            data_schema=probatio.Schema({}),
             description_placeholders=self._report,
         )
 
@@ -1337,7 +1349,7 @@ class KumoOptionsFlow(OptionsFlowWithReload):
             return self._finish_unchanged()
         return self.async_show_form(
             step_id="refresh_result",
-            data_schema=vol.Schema({}),
+            data_schema=probatio.Schema({}),
             description_placeholders=self._report,
         )
 
