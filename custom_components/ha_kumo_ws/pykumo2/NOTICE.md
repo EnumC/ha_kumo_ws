@@ -27,3 +27,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+The Fahrenheit/Celsius tables in `domain/fahrenheit.py` are taken from
+ha-comfort (https://github.com/dkmcgowan/ha-comfort), Copyright (c) 2024
+jjustinwilson, licensed under the MIT License (text above).
