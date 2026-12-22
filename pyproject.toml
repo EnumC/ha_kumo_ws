@@ -1,10 +1,10 @@
 [project]
 name = "ha_kumo_ws"
 version = "2.3.2"
-requires-python = ">=3.14"
+requires-python = ">=3.14.2"
 dependencies = [
     "httpx[http2]>=0.27.0",
-    "python-socketio[client]>=5.11.0",
+    "python-socketio[client]>=5.16.2",
     "aiohttp>=3.9.0",
 ]
 
@@ -12,7 +12,7 @@ dependencies = [
 dev = [
     "pytest",
     "pytest-asyncio",
-    "pytest-homeassistant-custom-component",
+    "pytest-homeassistant[bluetooth]>=2026.12.3",
     "aioresponses",
     "respx",
     "freezegun",
@@ -22,7 +22,9 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
+addopts = "-p no:respx"
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
 

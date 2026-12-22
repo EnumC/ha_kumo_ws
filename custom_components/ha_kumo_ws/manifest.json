@@ -20,7 +20,7 @@
   "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/EnumC/ha_kumo_ws/issues",
   "requirements": [
-    "python-socketio[client]>=5.11.0"
+    "python-socketio[client]>=5.16.2"
   ],
   "version": "2.4.0"
 }
