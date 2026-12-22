@@ -102,4 +102,5 @@ async def async_get_config_entry_diagnostics(
             "leased_devices": len(hub.leases.leased) if hub.leases is not None else 0,
         },
     }
-    return async_redact_data(redact(data), TO_REDACT)
+    redacted: dict[str, Any] = redact(data)
+    return async_redact_data(redacted, TO_REDACT)

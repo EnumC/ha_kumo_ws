@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import replace
 from typing import Any
 
-import voluptuous as vol
+import probatio as vol
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
@@ -252,7 +252,7 @@ def _cloud_client(
     flow: ConfigFlow, login: Mapping[str, str], clock: SystemClock, ledger: CloudCallLedger
 ) -> tuple[CloudRestClient, TokenManager]:
     client = get_async_client(flow.hass, alpn_protocols=SSL_ALPN_HTTP11_HTTP2)
-    rest = CloudRestClient(client, ledger, clock)
+    rest = CloudRestClient(client, ledger, clock)  # type: ignore[arg-type]
     tokens = TokenManager(rest, login[CONF_USERNAME], login[CONF_PASSWORD], clock)
     rest.bind_tokens(tokens)
     return rest, tokens
