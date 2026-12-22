@@ -66,6 +66,7 @@ from .const import (
     CONF_IP_OVERRIDES,
     CONF_POLL_INTERVAL,
     CONF_REFRESH_ON_CONNECT,
+    CONF_REFRESH_TOKEN,
     CONF_REMOTE_TEMP,
     CONF_RS_SECTION,
     CONF_RS_TRIM,
@@ -248,6 +249,13 @@ def _cn105_options(user_input: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _without_password(data: Mapping[str, Any], token: str | None) -> dict[str, Any]:
+    """Entry data with the refresh token in place of the password (kept if no token)."""
+    if not token:
+        return dict(data)
+    return {**{k: v for k, v in data.items() if k != CONF_PASSWORD}, CONF_REFRESH_TOKEN: token}
+
+
 def _cloud_client(
     flow: ConfigFlow, login: Mapping[str, str], clock: SystemClock, ledger: CloudCallLedger
 ) -> tuple[CloudRestClient, TokenManager]:
@@ -281,6 +289,8 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
         self._missing: dict[str, str] = {}
         self._fetch_failed = False
         self._task: asyncio.Task[Any] | None = None
+        # Refresh token from the latest successful login; stored instead of the password.
+        self._refresh_token: str | None = None
 
     @staticmethod
     @callback
@@ -291,11 +301,12 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_fetch_sites(self, login: Mapping[str, str]) -> dict[str, str]:
         """Log in and list sites; raises AuthenticationError or KumoError."""
         clock = SystemClock()
-        rest, _tokens = _cloud_client(self, login, clock, CloudCallLedger(clock))
+        rest, tokens = _cloud_client(self, login, clock, CloudCallLedger(clock))
         try:
             sites = await rest.get_sites()
         finally:
             await rest.async_close()
+        self._refresh_token = tokens.refresh_token
         return {str(s["id"]): str(s.get("name") or s["id"]) for s in sites if s.get("id")}
 
     async def _async_validate(self, login: Mapping[str, Any]) -> dict[str, str]:
@@ -329,13 +340,15 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
         finally:
             await socket.async_close()
             await rest.async_close()
+            self._refresh_token = tokens.refresh_token or self._refresh_token
 
     def _create_entry(
         self, method: SetupMethod, mode: str, *, title: str = TITLE
     ) -> ConfigFlowResult:
         data: dict[str, Any] = {CONF_SETUP_METHOD: method.value}
         if self._login:
-            data |= {**self._login, CONF_SITE_IDS: self._site_ids}
+            login = _without_password(self._login, self._refresh_token)
+            data |= {**login, CONF_SITE_IDS: self._site_ids}
         options = {
             **DEFAULT_OPTIONS,
             **self._cn105,
@@ -503,7 +516,7 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._method is not SetupMethod.CLOUD_WS:
             return {s: _label(s, unit.label) for s, unit in sorted(self._units.items())}
         clock = SystemClock()
-        rest, _tokens = _cloud_client(self, self._login, clock, CloudCallLedger(clock))
+        rest, tokens = _cloud_client(self, self._login, clock, CloudCallLedger(clock))
         try:
             infos = await CloudInventory(rest, self._site_ids).async_list_units()
         except Exception as err:
@@ -511,6 +524,7 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
             return {}
         finally:
             await rest.async_close()
+            self._refresh_token = tokens.refresh_token or self._refresh_token
         return {i.serial: _label(i.serial, i.label) for i in sorted(infos, key=lambda i: i.serial)}
 
     async def async_step_remote_sensors(
@@ -697,7 +711,9 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
             login = {CONF_USERNAME: entry.data[CONF_USERNAME], **user_input}
             errors = await self._async_validate(login)
             if not errors:
-                return self.async_update_reload_and_abort(entry, data_updates=user_input)
+                return self.async_update_reload_and_abort(
+                    entry, data=_without_password({**entry.data, **user_input}, self._refresh_token)
+                )
         return self.async_show_form(
             step_id="reauth_confirm",
             data_schema=vol.Schema({vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR}),
@@ -732,13 +748,14 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_mismatch(reason="wrong_account")
             errors = await self._async_validate(user_input)
             if not errors:
+                login = {
+                    **entry.data,
+                    CONF_USERNAME: user_input[CONF_USERNAME],
+                    CONF_PASSWORD: user_input[CONF_PASSWORD],
+                    CONF_SITE_IDS: list(entry.data.get(CONF_SITE_IDS) or []),
+                }
                 return self.async_update_reload_and_abort(
-                    entry,
-                    data_updates={
-                        CONF_USERNAME: user_input[CONF_USERNAME],
-                        CONF_PASSWORD: user_input[CONF_PASSWORD],
-                        CONF_SITE_IDS: list(entry.data.get(CONF_SITE_IDS) or []),
-                    },
+                    entry, data=_without_password(login, self._refresh_token)
                 )
         username = (user_input or entry.data).get(CONF_USERNAME)
         return self.async_show_form(
@@ -791,7 +808,9 @@ class KumoOptionsFlow(OptionsFlowWithReload):
     @property
     def _has_cloud(self) -> bool:
         data = self.config_entry.data
-        return bool(data.get(CONF_USERNAME) and data.get(CONF_PASSWORD))
+        return bool(
+            data.get(CONF_USERNAME) and (data.get(CONF_PASSWORD) or data.get(CONF_REFRESH_TOKEN))
+        )
 
     @property
     def _local_capable(self) -> bool:
