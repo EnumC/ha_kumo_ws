@@ -1,0 +1,79 @@
+name: Next Home Assistant
+
+# Weekly check against the newest Home Assistant release and beta, not the
+# version pinned in uv.lock, so API changes show up before users upgrade.
+# Betas start about a week before each monthly release. A failed scheduled
+# run opens (or comments on) an issue labelled "ha-next".
+
+on:
+  schedule:
+    - cron: "0 15 * * 1" # Mondays 15:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Home Assistant ${{ matrix.channel }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [release, beta]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+      - run: uv sync --locked
+      - name: Install the newest Home Assistant (${{ matrix.channel }})
+        env:
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          if [ "$CHANNEL" = beta ]; then pre="--prerelease=allow"; else pre=""; fi
+          # This package pins the matching homeassistant version.
+          uv pip install --upgrade $pre 'pytest-homeassistant[bluetooth]'
+          version=$(.venv/bin/python -c "from homeassistant.const import __version__; print(__version__)")
+          echo "Home Assistant $version ($CHANNEL)" >> "$GITHUB_STEP_SUMMARY"
+      # .venv/bin directly: `uv run` would sync back to the locked version.
+      - name: Import every module
+        run: |
+          .venv/bin/python - <<'EOF'
+          import importlib, pkgutil
+          import custom_components.ha_kumo_ws as pkg
+          names = [m.name for m in pkgutil.walk_packages(pkg.__path__, pkg.__name__ + ".")]
+          for name in names:
+              importlib.import_module(name)
+          print(f"imported {len(names)} modules")
+          EOF
+      - name: Type check (mypy)
+        run: .venv/bin/mypy custom_components/ha_kumo_ws
+      - name: Tests (pytest)
+        if: hashFiles('tests/**/test_*.py') != ''
+        run: .venv/bin/pytest -q
+
+  report:
+    name: Open an issue on failure
+    needs: check
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the ha-next issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create ha-next --color d93f0b --description "Breaks on a newer Home Assistant" --force
+          existing=$(gh issue list --label ha-next --state open --json number --jq '.[0].number')
+          body="The weekly check against the newest Home Assistant release or beta failed: $RUN_URL"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "Breaks on the next Home Assistant" --label ha-next --body "$body"
+          fi
