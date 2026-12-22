@@ -6,7 +6,7 @@ import binascii
 import dataclasses
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol, Self
 
@@ -101,15 +101,24 @@ class TokenSource(Protocol):
 
 
 class TokenManager:
-    """Lazily logs in and refreshes; every token change happens under one lock."""
+    """Lazily logs in and refreshes; every token change happens under one lock.
+
+    With a stored refresh token and no password, the manager starts from that token
+    and never logs in: once Kumo rejects the token, it raises AuthenticationError
+    so the caller can ask for the password again. Kumo issues a new refresh token on
+    every login and refresh; on_refresh_token is called with each one so the caller
+    can store it.
+    """
 
     def __init__(
         self,
         auth: TokenAuth,
         username: str,
-        password: str,
+        password: str | None,
         clock: Clock,
         *,
+        refresh_token: str | None = None,
+        on_refresh_token: Callable[[str], None] | None = None,
         login_cooldown: float = LOGIN_FAILURE_COOLDOWN_S,
     ) -> None:
         self._auth = auth
@@ -117,7 +126,12 @@ class TokenManager:
         self._password = password
         self._clock = clock
         self._cooldown = login_cooldown
+        self._on_refresh_token = on_refresh_token
         self._info: TokenInfo | None = None
+        if refresh_token:
+            # No access token yet: the first call refreshes.
+            seeded = TokenInfo.from_tokens("", refresh_token, clock.now())
+            self._info = dataclasses.replace(seeded, access_expires_at=0.0)
         self._lock = asyncio.Lock()
         self._login_error: AuthenticationError | None = None
         self._login_failed_at = 0.0
@@ -141,6 +155,11 @@ class TokenManager:
             return info.access
 
     @property
+    def refresh_token(self) -> str | None:
+        """The current refresh token, if any."""
+        return None if self._info is None or not self._info.refresh else self._info.refresh
+
+    @property
     def auth_failed(self) -> bool:
         """True while a rejected login is cached."""
         return self._login_error is not None
@@ -149,7 +168,7 @@ class TokenManager:
         """Allow the next call to log in again."""
         self._login_error = None
 
-    def update_credentials(self, username: str, password: str) -> None:
+    def update_credentials(self, username: str, password: str | None) -> None:
         """Use new account credentials; drops tokens and any cached login failure."""
         self._username = username
         self._password = password
@@ -175,6 +194,8 @@ class TokenManager:
                 raise AuthenticationError(str(cached))
             self._login_error = None
         try:
+            if self._password is None:
+                raise AuthenticationError("refresh token rejected and no password stored")
             self._info = await self._auth.login(self._username, self._password)
         except AuthenticationError as err:
             if cached is None:
@@ -184,6 +205,7 @@ class TokenManager:
             raise
         if cached is not None:
             _LOGGER.info("Cloud login succeeded again")
+        self._announce(None)
         return self._info
 
     async def _refresh(self, info: TokenInfo) -> TokenInfo:
@@ -191,6 +213,9 @@ class TokenManager:
             new = await self._auth.refresh(info.refresh)
         except AuthenticationError:
             _LOGGER.debug("Token refresh rejected, logging in again")
+            if self._password is None:
+                # Don't retry a rejected token; wait for a new login.
+                self._info = None
             return await self._login()
         if not new.refresh:
             new = dataclasses.replace(
@@ -199,4 +224,13 @@ class TokenManager:
         if new.user_id is None:
             new = dataclasses.replace(new, user_id=info.user_id)
         self._info = new
+        self._announce(info.refresh)
         return new
+
+    def _announce(self, previous: str | None) -> None:
+        """Report a new refresh token to the owner, once per change."""
+        info = self._info
+        if self._on_refresh_token is None or info is None or not info.refresh:
+            return
+        if info.refresh != previous:
+            self._on_refresh_token(info.refresh)

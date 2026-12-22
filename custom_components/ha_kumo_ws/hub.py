@@ -41,6 +41,7 @@ from .const import (
     CONF_LOCAL_ROOM_TEMP_OFFSET,
     CONF_POLL_INTERVAL,
     CONF_REFRESH_ON_CONNECT,
+    CONF_REFRESH_TOKEN,
     CONF_REMOTE_TEMP,
     CONF_RT_ENTITY,
     CONF_RT_INTERVAL,
@@ -123,7 +124,8 @@ class KumoHub:
         self.ledger = CloudCallLedger(self.clock)
         username = entry.data.get(CONF_USERNAME)
         password = entry.data.get(CONF_PASSWORD)
-        self.has_cloud = bool(username and password)
+        refresh_token = entry.data.get(CONF_REFRESH_TOKEN)
+        self.has_cloud = bool(username and (password or refresh_token))
         self.local_capable = self.method is not SetupMethod.CLOUD_WS
         self.policy = RoutingPolicy.for_setup(self.method, self._mode(), has_cloud=self.has_cloud)
         self.devices: dict[str, KumoDevice] = {}
@@ -151,10 +153,17 @@ class KumoHub:
         self.cloud: CloudTransport | None = None
         self.leases: CloudLeaseManager | None = None
         if self.has_cloud:
-            assert username is not None and password is not None
+            assert username is not None
             client = get_async_client(hass, alpn_protocols=SSL_ALPN_HTTP11_HTTP2)
             self.rest = CloudRestClient(client, self.ledger, self.clock)
-            self.tokens = TokenManager(self.rest, username, password, self.clock)
+            self.tokens = TokenManager(
+                self.rest,
+                username,
+                password,
+                self.clock,
+                refresh_token=refresh_token,
+                on_refresh_token=self._store_refresh_token,
+            )
             self.rest.bind_tokens(self.tokens)
             self.socket = CloudSocketSession(
                 self.tokens,
@@ -697,6 +706,20 @@ class KumoHub:
                 )
                 if entry is not None:
                     registry.async_update_device(entry.id, name=known.name, model=known.model)
+
+    @callback
+    def _store_refresh_token(self, token: str) -> None:
+        """Keep Kumo's newest refresh token in the entry, in place of the password.
+
+        Kumo issues a new year-long refresh token on every login and refresh, so the
+        stored one stays current as long as Home Assistant talks to the cloud. An entry
+        set up with a password drops it here after its first successful login.
+        """
+        data = {k: v for k, v in self.entry.data.items() if k != CONF_PASSWORD}
+        if data.get(CONF_REFRESH_TOKEN) == token and CONF_PASSWORD not in self.entry.data:
+            return
+        data[CONF_REFRESH_TOKEN] = token
+        self.hass.config_entries.async_update_entry(self.entry, data=data)
 
     @callback
     def async_check_cloud_auth(self, serial: str) -> None:
