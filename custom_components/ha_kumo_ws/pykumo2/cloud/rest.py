@@ -4,7 +4,7 @@ import logging
 from collections.abc import Callable, Mapping
 from typing import Any
 
-import httpx
+import httpx2 as httpx
 
 from ..clock import Clock
 from ..errors import AuthenticationError, CloudError, RateLimitedError

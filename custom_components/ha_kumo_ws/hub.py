@@ -153,7 +153,7 @@ class KumoHub:
         if self.has_cloud:
             assert username is not None and password is not None
             client = get_async_client(hass, alpn_protocols=SSL_ALPN_HTTP11_HTTP2)
-            self.rest = CloudRestClient(client, self.ledger, self.clock)  # type: ignore[arg-type]
+            self.rest = CloudRestClient(client, self.ledger, self.clock)
             self.tokens = TokenManager(self.rest, username, password, self.clock)
             self.rest.bind_tokens(self.tokens)
             self.socket = CloudSocketSession(
