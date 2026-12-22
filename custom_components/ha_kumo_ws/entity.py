@@ -32,7 +32,7 @@ def device_info(coordinator: KumoDeviceCoordinator) -> DeviceInfo:
         sw_version=state.firmware_version,
     )
     if device.mac:
-        info["connections"] = {(CONNECTION_NETWORK_MAC, format_mac(device.mac))}
+        info.connections = {(CONNECTION_NETWORK_MAC, format_mac(device.mac))}
     return info
 
 
