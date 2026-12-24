@@ -151,6 +151,11 @@ def local_unique_id(serials: Iterable[str]) -> str:
     return "local:" + hashlib.sha1(joined.encode(), usedforsecurity=False).hexdigest()[:12]
 
 
+def _same_account(unique_id: str | None, username: str) -> bool:
+    """Email capitals don't matter; an entry keeps the spelling it was set up with."""
+    return unique_id is not None and unique_id.casefold() == username.casefold()
+
+
 def _valid_ip(text: str) -> bool:
     try:
         ipaddress.ip_address(text)
@@ -393,10 +398,9 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
         schema = vol.Schema(
             {vol.Required(CONF_BACKUP): MULTILINE, vol.Optional(CONF_CIDRS): CIDR_LIST}
         )
-        suggested = {CONF_CIDRS: user_input.get(CONF_CIDRS)} if user_input else None
         return self.async_show_form(
             step_id=step_id,
-            data_schema=self.add_suggested_values_to_schema(schema, suggested),
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
             description_placeholders={"skipped": skipped},
         )
@@ -444,18 +448,13 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
                     for serial, unit in self._units.items()
                 }
                 return await self._async_finish_units()
-        schema = vol.Schema(
-            {
-                vol.Optional(
-                    serial,
-                    description={"suggested_value": self._addresses.get(serial) or unit.address},
-                ): str
-                for serial, unit in sorted(self._units.items())
-            }
-        )
+        schema = vol.Schema({vol.Optional(serial): str for serial in sorted(self._units)})
+        suggested = user_input
+        if suggested is None:
+            suggested = {s: self._addresses.get(s) or u.address for s, u in self._units.items()}
         return self.async_show_form(
             step_id="confirm_addresses",
-            data_schema=schema,
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
             errors=errors,
             description_placeholders={
                 "units": _unit_rows(self._units, self._addresses),
@@ -587,8 +586,11 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
         """Kumo Cloud login."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            await self.async_set_unique_id(user_input[CONF_USERNAME])
+            username = user_input[CONF_USERNAME]
+            await self.async_set_unique_id(username)
             self._abort_if_unique_id_configured()
+            if any(_same_account(e.unique_id, username) for e in self._async_current_entries()):
+                return self.async_abort(reason="already_configured")
             errors = await self._async_validate(user_input)
             if not errors:
                 self._login = {
@@ -727,9 +729,9 @@ class KumoConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
-            if entry.data.get(CONF_SETUP_METHOD) == SetupMethod.CLOUD_FETCH.value:
-                await self.async_set_unique_id(user_input[CONF_USERNAME])
-                self._abort_if_unique_id_mismatch(reason="wrong_account")
+            fetched = entry.data.get(CONF_SETUP_METHOD) == SetupMethod.CLOUD_FETCH.value
+            if fetched and not _same_account(entry.unique_id, user_input[CONF_USERNAME]):
+                return self.async_abort(reason="wrong_account")
             errors = await self._async_validate(user_input)
             if not errors:
                 return self.async_update_reload_and_abort(
@@ -908,7 +910,7 @@ class KumoOptionsFlow(OptionsFlowWithReload):
         return self.async_show_form(
             step_id="network",
             data_schema=self.add_suggested_values_to_schema(
-                vol.Schema(schema), {CONF_CIDRS: current[CONF_CIDRS]}
+                vol.Schema(schema), user_input or {CONF_CIDRS: current[CONF_CIDRS]}
             ),
             errors=errors,
             description_placeholders={"pins": _summarize(pins)},
@@ -934,16 +936,11 @@ class KumoOptionsFlow(OptionsFlowWithReload):
                 return await self._async_network_done()
         service = await self._async_credentials()
         unit = service.get(self._serial)
-        schema = vol.Schema(
-            {
-                vol.Optional(
-                    CONF_ADDRESS, description={"suggested_value": overrides.get(self._serial)}
-                ): str
-            }
-        )
+        schema = vol.Schema({vol.Optional(CONF_ADDRESS): str})
+        suggested = user_input or {CONF_ADDRESS: overrides.get(self._serial)}
         return self.async_show_form(
             step_id="network_pin",
-            data_schema=schema,
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
             errors=errors,
             description_placeholders={
                 "unit": (unit.label if unit else "") or self._serial,
@@ -1276,9 +1273,10 @@ class KumoOptionsFlow(OptionsFlowWithReload):
                 }
                 return await self.async_step_import_result()
             errors["base"] = "invalid_backup" if "import" in report.rejected else "no_units"
+        schema = vol.Schema({vol.Required(CONF_BACKUP): MULTILINE})
         return self.async_show_form(
             step_id="import_credentials",
-            data_schema=vol.Schema({vol.Required(CONF_BACKUP): MULTILINE}),
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
         )
 
