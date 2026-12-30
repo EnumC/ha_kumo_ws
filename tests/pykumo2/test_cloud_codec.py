@@ -157,6 +157,20 @@ def test_decode_device_update() -> None:
     )
 
 
+def test_decode_device_fast_display_updates_only_hot_adjust() -> None:
+    values = CODEC.decode_device(
+        {
+            "displayConfigFast": {
+                "filter": True,
+                "defrost": True,
+                "hotAdjust": True,
+                "standby": True,
+            }
+        }
+    )
+    assert values == {"hot_adjust": True}
+
+
 @pytest.mark.parametrize(
     ("payload", "expected"),
     [
