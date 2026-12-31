@@ -17,6 +17,7 @@ TO_REDACT = {
     "crypto_serial_hex",
     "access",
     "refresh",
+    "refresh_token",
     "token",
     "mac",
     "address",

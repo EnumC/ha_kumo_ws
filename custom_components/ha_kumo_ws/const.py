@@ -12,6 +12,8 @@ PLATFORMS: Final[list[Platform]] = [Platform.CLIMATE, Platform.SENSOR, Platform.
 
 CONF_SETUP_METHOD: Final = "setup_method"
 CONF_SITE_IDS: Final = "site_ids"
+# Kumo Cloud refresh token, stored in place of the account password.
+CONF_REFRESH_TOKEN: Final = "refresh_token"
 
 CONF_CONNECTION_MODE: Final = "connection_mode"
 CONF_POLL_INTERVAL: Final = "poll_interval"
