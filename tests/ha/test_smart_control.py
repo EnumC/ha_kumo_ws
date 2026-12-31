@@ -28,7 +28,7 @@ from custom_components.ha_kumo_ws.pykumo2.domain.state import (
     Cn105Telemetry,
     StatePatch,
 )
-from custom_components.ha_kumo_ws.pykumo2.errors import LocalConnectionError
+from custom_components.ha_kumo_ws.pykumo2.errors import CloudError, LocalConnectionError
 from custom_components.ha_kumo_ws.pykumo2.transport import TransportKind
 from custom_components.ha_kumo_ws.smart_control import (
     PARK_RETRY_S,
@@ -1064,6 +1064,87 @@ async def test_external_power_on_cancels(
     assert _cmds(fakes) == [SetPower(False)]
     await _advance(hass, fakes, freezer, 30)
     assert _cmds(fakes) == [SetPower(False), SetPower(False)]
+
+
+def _cloud_push(coordinator: KumoDeviceCoordinator, fakes: Fakes, **values: Any) -> None:
+    coordinator.async_handle_push(StatePatch(TransportKind.CLOUD, values, fakes.clock.now()))
+
+
+async def _cloud_parked(
+    hass: HomeAssistant, fakes: Fakes, freezer: FrozenDateTimeFactory
+) -> KumoDeviceCoordinator:
+    fakes.rest.zones["site1"] = [zone(roomTemp=21.5)]
+    entry = cloud_ws_entry(fan_park=FP)
+    await setup_entry(hass, entry)
+    coordinator: KumoDeviceCoordinator = entry.runtime_data.coordinators[SERIAL]
+    _cloud_push(coordinator, fakes, standby=True)
+    await _advance(hass, fakes, freezer, MIN_ON_S)
+    assert [sent["commands"]["power"] for sent in fakes.rest.sent] == [0]
+    _cloud_push(coordinator, fakes, power=False)
+    await _advance(hass, fakes, freezer, SETTLE_S)
+    assert _ctl(coordinator).parked_mode is HvacMode.HEAT
+    return coordinator
+
+
+def _status_requests(fakes: Fakes) -> int:
+    return sum("iuStatus" in force for _, _, force in fakes.socket.acquired)
+
+
+async def test_stale_cloud_power_on_keeps_parked(
+    hass: HomeAssistant, fakes: Fakes, freezer: FrozenDateTimeFactory
+) -> None:
+    coordinator = await _cloud_parked(hass, fakes, freezer)
+    asked = _status_requests(fakes)
+    for _ in range(2):
+        _cloud_push(coordinator, fakes, power=True)
+        await _settle(hass)
+        _cloud_push(coordinator, fakes, power=False)
+        await _advance(hass, fakes, freezer, MIN_OFF_S)
+        assert _ctl(coordinator).parked_mode is HvacMode.HEAT
+    assert _status_requests(fakes) == asked + 2
+    assert len(fakes.rest.sent) == 1
+    _cloud_push(coordinator, fakes, power=False, room_temp=19.0)
+    await _advance(hass, fakes, freezer, 30)
+    assert fakes.rest.sent[1:] == [
+        {"deviceSerial": SERIAL, "commands": {"power": 1, "operationMode": "heat"}}
+    ]
+
+
+@pytest.mark.parametrize("answered", [True, False])
+async def test_lasting_cloud_power_on_cancels(
+    hass: HomeAssistant, fakes: Fakes, freezer: FrozenDateTimeFactory, answered: bool
+) -> None:
+    coordinator = await _cloud_parked(hass, fakes, freezer)
+    asked = _status_requests(fakes)
+    _cloud_push(coordinator, fakes, power=True)
+    await _settle(hass)
+    if answered:
+        _cloud_push(coordinator, fakes, power=True)
+    await _advance(hass, fakes, freezer, 25)
+    assert _ctl(coordinator).parked_mode is HvacMode.HEAT
+    await _advance(hass, fakes, freezer, 30)
+    assert _ctl(coordinator).parked_mode is None
+    assert _status_requests(fakes) == asked + 1
+    assert len(fakes.rest.sent) == 1
+
+
+async def test_failed_status_request_still_cancels(
+    hass: HomeAssistant,
+    fakes: Fakes,
+    freezer: FrozenDateTimeFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coordinator = await _cloud_parked(hass, fakes, freezer)
+
+    async def fail(*_: Any, **__: Any) -> None:
+        raise CloudError("down")
+
+    monkeypatch.setattr(fakes.socket, "acquire", fail)
+    _cloud_push(coordinator, fakes, power=True)
+    await _settle(hass)
+    assert _ctl(coordinator).parked_mode is HvacMode.HEAT
+    await _advance(hass, fakes, freezer, 60)
+    assert _ctl(coordinator).parked_mode is None
 
 
 async def test_lagging_read_within_settle_keeps_parked(

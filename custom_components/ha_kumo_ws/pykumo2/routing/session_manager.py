@@ -83,6 +83,12 @@ class CloudLeaseManager:
                 self._reasons[serial].discard(reason)
                 await self._safe_release(serial, reason)
 
+    async def async_request_status(self, serial: str) -> None:
+        """Ask the unit for its live status; acquiring a held lease again only sends the request."""
+        async with self._lock(serial):
+            for reason in self._reasons.get(serial, ()):
+                await self._cloud.async_acquire(serial, reason)
+
     async def async_drop(self, serial: str) -> None:
         """Release now, e.g. when a device is removed."""
         async with self._lock(serial):
