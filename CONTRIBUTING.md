@@ -67,4 +67,21 @@ If you push a password or token by mistake, change it right away. Deleting the c
 
 ## AI-assisted changes
 
-You may use AI tools. Review and understand everything they generate, and remove changes the issue does not need. Open the pull request yourself, and do not let an agent open pull requests on its own.
+You may use AI tools, but you must disclose how you used them. Fill in the "AI use" section of the pull request template. Name the tools and, for each area below, write how much of the work AI did:
+
+- **None**: AI was not used.
+- **Partly**: You did most of the work, and AI helped with some of it.
+- **Mostly**: AI did most of the work, and you directed and reviewed it.
+
+| Area | What it covers |
+| --- | --- |
+| Research and debugging | Finding the cause, reading logs or planning the approach |
+| Code | Writing or changing the integration or library |
+| Tests | Writing or changing automated tests |
+| Testing | Running the change and checking the results, including in Home Assistant |
+| Code review | Reviewing the change before you opened the pull request |
+| Pull request text | Writing the description and replies to review comments |
+
+If AI use changes after you open the pull request, update the section. Disclosing AI use does not count against your pull request.
+
+Review and understand everything AI generates, and remove changes the issue does not need. An AI review does not replace your own. Open the pull request yourself, and do not let an agent open pull requests on its own.
