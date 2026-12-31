@@ -263,6 +263,8 @@ class SmartController:
         self._over_since: float | None = None
         self._settle_until = 0.0
         self._retry_at = 0.0
+        self._parked_power_on_pending = False
+        self._parked_power_on_updated_at: float | None = None
         self._fan_at: float | None = None
         self._temp_lost_at: float | None = None
 
@@ -376,9 +378,20 @@ class SmartController:
 
     def _evaluate_parked(self, record: Park, state: DeviceState, now: float) -> None:
         if state.power:
-            if now >= self._settle_until:
+            if now < self._settle_until:
+                self._parked_power_on_pending = False
+                return
+            if (
+                self._parked_power_on_pending
+                and state.updated_at != self._parked_power_on_updated_at
+            ):
                 self.async_cancel()
+                return
+            self._parked_power_on_pending = True
+            self._parked_power_on_updated_at = state.updated_at
             return
+        self._parked_power_on_pending = False
+        self._parked_power_on_updated_at = None
         if now < self._retry_at or now - record.at < self.options.min_off:
             return
         if self._should_resume(record.mode, state, now):
