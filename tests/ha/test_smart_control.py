@@ -1132,6 +1132,20 @@ async def test_lasting_cloud_power_on_cancels(
     assert len(fakes.rest.sent) == 1
 
 
+async def test_local_power_on_after_a_stale_cloud_one_cancels(
+    hass: HomeAssistant, fakes: Fakes, freezer: FrozenDateTimeFactory
+) -> None:
+    coordinator = await _cloud_parked(hass, fakes, freezer)
+    for power in (True, False):
+        _cloud_push(coordinator, fakes, power=power)
+        await _settle(hass)
+    assert _ctl(coordinator).parked_mode is HvacMode.HEAT
+    coordinator.async_handle_push(
+        StatePatch(TransportKind.LOCAL, {"power": True}, fakes.clock.now())
+    )
+    assert _ctl(coordinator).parked_mode is None
+
+
 async def test_failed_status_request_still_cancels(
     hass: HomeAssistant,
     fakes: Fakes,

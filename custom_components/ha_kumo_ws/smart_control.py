@@ -361,8 +361,6 @@ class SmartController:
                 self._on_since = now
                 self._over_since = None
                 if self.parked_mode and not self._busy and state.source is TransportKind.CLOUD:
-                    # The cloud can report an old power-on; let the unit answer first.
-                    self._settle_until = now + SETTLE_S
                     self._spawn(self._async_request_status(), "status request")
             self._power = state.power
         if (
@@ -382,7 +380,9 @@ class SmartController:
 
     def _evaluate_parked(self, record: Park, state: DeviceState, now: float) -> None:
         if state.power:
-            if now >= self._settle_until:
+            # The cloud can report an old power-on; let the unit answer first.
+            confirmed = state.source is TransportKind.LOCAL or now - self._on_since >= SETTLE_S
+            if confirmed and now >= self._settle_until:
                 self.async_cancel()
             return
         if now < self._retry_at or now - record.at < self.options.min_off:
