@@ -1,0 +1,66 @@
+name: Bug report
+description: Report something that does not work as expected.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Remove serial numbers, email addresses, passwords, tokens and public IP addresses from everything you post here. Issues are public.
+  - type: input
+    id: integration-version
+    attributes:
+      label: Integration version
+      placeholder: "2.4.1"
+    validations:
+      required: true
+  - type: input
+    id: ha-version
+    attributes:
+      label: Home Assistant version
+      placeholder: "2026.12.3"
+    validations:
+      required: true
+  - type: dropdown
+    id: connection-mode
+    attributes:
+      label: Connection mode
+      description: This is shown in the integration options under Connection.
+      options:
+        - Auto (local first, cloud fallback)
+        - Local only
+        - Cloud only
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: comfort-app
+    attributes:
+      label: Do you also control the units with the Comfort app?
+      description: Changes sent from both at the same time can put the state out of sync.
+      options:
+        - "No"
+        - "Yes"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Include what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: debug-log
+    attributes:
+      label: Debug log
+      description: >-
+        [Turn on debug logging](https://www.home-assistant.io/docs/configuration/troubleshooting/#enabling-debug-logging),
+        reproduce the problem, and paste the log here. If you cannot reproduce it, say so.
+      render: text
+    validations:
+      required: true
