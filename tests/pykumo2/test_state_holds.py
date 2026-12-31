@@ -208,8 +208,26 @@ def test_confirmed_conflict_latest_and_generation() -> None:
     holds.filter("S", {"sp_heat": 19}, 2)
     holds.filter("S", {"sp_heat": 18}, 3)
     holds.filter("S", {"sp_heat": 20}, 4, before)
-    holds.filter("S", {"sp_heat": 23}, 5)
     assert holds.expire("S", 12) == {"sp_heat": 18}
+
+
+def test_conflict_is_dropped_when_a_newer_report_matches() -> None:
+    holds = HoldTable()
+    holds.add("S", {"power": False}, 10, 0)
+    assert holds.filter("S", {"power": False}, 1) == {"power": False}
+    assert holds.filter("S", {"power": True}, 2) == {}
+    assert holds.filter("S", {"power": False}, 3) == {"power": False}
+    assert holds.conflict_deadline("S") is None
+    assert holds.expire("S", 10) == {}
+    assert not holds.pop_recheck("S")
+
+
+def test_conflict_after_a_match_is_kept() -> None:
+    holds = HoldTable()
+    holds.add("S", {"power": False}, 10, 0)
+    for at, power in enumerate((False, True, False, True), start=1):
+        holds.filter("S", {"power": power}, at)
+    assert holds.expire("S", 10) == {"power": True}
 
 
 def test_contradicted_hold_requests_recheck_once() -> None:

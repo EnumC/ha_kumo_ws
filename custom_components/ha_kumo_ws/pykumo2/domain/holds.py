@@ -91,7 +91,7 @@ class HoldTable:
                 result[key] = value
             elif value == hold.value:
                 assert held is not None
-                held[key] = replace(hold, confirmed=True, contradicted=False)
+                held[key] = replace(hold, confirmed=True, conflict=False, contradicted=False)
                 result[key] = value
             elif hold.confirmed:
                 assert held is not None
