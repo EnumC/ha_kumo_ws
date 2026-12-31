@@ -415,6 +415,20 @@ async def test_request_backstop_fetches_on_next_poll() -> None:
     assert rig.cloud.count("fetch") == 1
 
 
+async def test_request_status_reuses_the_held_lease() -> None:
+    rig = Rig()
+    await rig.start()
+    await rig.link.async_request_status()
+    assert rig.cloud.count("acquire") == 0
+    await _fallback(rig)
+    before = rig.cloud.count("acquire")
+    await rig.link.async_request_status()
+    assert rig.cloud.count("acquire") == before + 1
+    assert rig.cloud.calls[-1] == ("acquire", "S1", LeaseReason.FALLBACK)
+    await rig.link.async_close()
+    assert rig.cloud.count("release") == 1
+
+
 async def test_close_releases_lease() -> None:
     rig = Rig()
     await rig.start()

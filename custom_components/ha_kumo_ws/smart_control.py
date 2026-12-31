@@ -36,12 +36,16 @@ from .coordinator import KumoDeviceCoordinator
 from .pykumo2.domain.commands import SetFanSpeed, SetMode, SetPower
 from .pykumo2.domain.enums import FanSpeed, HvacMode
 from .pykumo2.domain.state import DeviceState
+from .pykumo2.errors import KumoError
+from .pykumo2.transport import TransportKind
 from .remote_temp import fresh_celsius
 
 _LOGGER = logging.getLogger(__name__)
 
 SMART_FAN_MODE = "dynamic"
 SETTLE_S = 30.0
+# The cloud can report an old state; time for the unit to answer a status request.
+CLOUD_ON_CONFIRM_S = 30.0
 EVAL_S = 30
 STALE_S = 900.0
 PARK_RETRY_S = 300.0
@@ -354,8 +358,9 @@ class SmartController:
         coordinator = self._coordinator
         state = coordinator.data
         now = self._clock.now()
+        came_on = bool(state.power) and not self._power
         if state.power is not None:
-            if state.power and not self._power:
+            if came_on:
                 self._on_since = now
                 self._over_since = None
             self._power = state.power
@@ -370,13 +375,18 @@ class SmartController:
         if (record := self._records.get(self._serial)) is not None:
             # Without auto off, the hub's release resumes the unit.
             if self.options.auto_off:
-                self._evaluate_parked(record, state, now)
+                self._evaluate_parked(record, state, now, came_on)
             return
         self._evaluate_running(state, now)
 
-    def _evaluate_parked(self, record: Park, state: DeviceState, now: float) -> None:
+    def _evaluate_parked(self, record: Park, state: DeviceState, now: float, came_on: bool) -> None:
         if state.power:
-            if now >= self._settle_until:
+            local = state.source is TransportKind.LOCAL
+            if came_on and not local:
+                self._spawn(self._async_request_status(), "status request")
+            elif now >= self._settle_until and (
+                local or now - self._on_since >= CLOUD_ON_CONFIRM_S
+            ):
                 self.async_cancel()
             return
         if now < self._retry_at or now - record.at < self.options.min_off:
@@ -534,6 +544,15 @@ class SmartController:
             self._on_since = on_since
             _LOGGER.warning("Could not park %s: %s", self._serial, error)
         self._coordinator.async_update_listeners()
+
+    async def _async_request_status(self) -> None:
+        """An off answer restarts the confirmation, so a stale power-on keeps the park."""
+        try:
+            await self._coordinator.link.async_request_status()
+        except KumoError as err:
+            _LOGGER.debug("Status request for %s failed: %s", self._serial, type(err).__name__)
+        finally:
+            self._busy -= 1
 
     async def _async_resume(self, mode: HvacMode) -> None:
         try:
