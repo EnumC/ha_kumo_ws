@@ -109,11 +109,6 @@ The Compressor sensor needs CN105 code 0x06. The 0x03 runtime counter is still e
   - `coordinator.py` — REST + socket coordinator with stale-update holds
   - `config_flow.py` — credentials + site selector
   - `pykumo2/` — async HTTP + socket client
-- `pykumo2_smoke.py` — standalone smoke test (auth, site, devices, socket stream)
 
-## Smoke Test
-Use your `.env` (`KUMO_USERNAME`, `KUMO_PASSWORD`, optional `KUMO_SITE_IDS`) and run:
-```bash
-uv run python pykumo2_smoke.py
-```
-This authenticates, lists sites/devices, and streams socket events for 10s.
+## Contributing
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to set up a development environment, test a change and open a pull request.
