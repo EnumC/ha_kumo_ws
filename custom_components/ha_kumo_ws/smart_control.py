@@ -311,6 +311,8 @@ class SmartController:
     def async_cancel(self) -> None:
         """Stop parking without a command (HA off, mode change, external power-on)."""
         self._epoch += 1
+        self._parked_power_on_pending = False
+        self._parked_power_on_updated_at = None
         if self._records.pop(self._serial) is not None:
             self._coordinator.async_update_listeners()
 
@@ -319,6 +321,8 @@ class SmartController:
         if (mode := self.parked_mode) is None:
             return
         self._epoch += 1
+        self._parked_power_on_pending = False
+        self._parked_power_on_updated_at = None
         self._busy += 1
         try:
             error = await self._async_send_resume(mode)

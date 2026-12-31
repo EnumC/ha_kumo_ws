@@ -23,6 +23,7 @@ def _controller(record: Park) -> SmartController:
     controller._records = _Records(record)
     controller._serial = "unit"
     controller._coordinator = SimpleNamespace(async_update_listeners=Mock())
+    controller._epoch = 0
     controller._settle_until = 30.0
     controller._retry_at = 0.0
     controller._parked_power_on_pending = False
