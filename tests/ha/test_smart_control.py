@@ -1080,6 +1080,7 @@ async def _cloud_parked(
     _cloud_push(coordinator, fakes, standby=True)
     await _advance(hass, fakes, freezer, MIN_ON_S)
     assert [sent["commands"]["power"] for sent in fakes.rest.sent] == [0]
+    fakes.rest.zones["site1"] = [zone(roomTemp=21.5, power=0)]
     _cloud_push(coordinator, fakes, power=False)
     await _advance(hass, fakes, freezer, SETTLE_S)
     assert _ctl(coordinator).parked_mode is HvacMode.HEAT
@@ -1091,17 +1092,22 @@ def _status_requests(fakes: Fakes) -> int:
 
 
 async def test_stale_cloud_power_on_keeps_parked(
-    hass: HomeAssistant, fakes: Fakes, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    fakes: Fakes,
+    freezer: FrozenDateTimeFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     coordinator = await _cloud_parked(hass, fakes, freezer)
-    asked = _status_requests(fakes)
-    for _ in range(2):
-        _cloud_push(coordinator, fakes, power=True)
-        await _settle(hass)
+    for available in (True, False):
+        asked = _status_requests(fakes)
+        with monkeypatch.context() as patch:
+            patch.setattr(KumoDeviceCoordinator, "device_available", available)
+            _cloud_push(coordinator, fakes, power=True)
+            await _settle(hass)
+        assert _status_requests(fakes) == asked + 1
         _cloud_push(coordinator, fakes, power=False)
         await _advance(hass, fakes, freezer, MIN_OFF_S)
         assert _ctl(coordinator).parked_mode is HvacMode.HEAT
-    assert _status_requests(fakes) == asked + 2
     assert len(fakes.rest.sent) == 1
     _cloud_push(coordinator, fakes, power=False, room_temp=19.0)
     await _advance(hass, fakes, freezer, 30)
@@ -1110,16 +1116,14 @@ async def test_stale_cloud_power_on_keeps_parked(
     ]
 
 
-@pytest.mark.parametrize("answered", [True, False])
 async def test_lasting_cloud_power_on_cancels(
-    hass: HomeAssistant, fakes: Fakes, freezer: FrozenDateTimeFactory, answered: bool
+    hass: HomeAssistant, fakes: Fakes, freezer: FrozenDateTimeFactory
 ) -> None:
     coordinator = await _cloud_parked(hass, fakes, freezer)
     asked = _status_requests(fakes)
     _cloud_push(coordinator, fakes, power=True)
     await _settle(hass)
-    if answered:
-        _cloud_push(coordinator, fakes, power=True)
+    _cloud_push(coordinator, fakes, power=True)
     await _advance(hass, fakes, freezer, 25)
     assert _ctl(coordinator).parked_mode is HvacMode.HEAT
     await _advance(hass, fakes, freezer, 30)
