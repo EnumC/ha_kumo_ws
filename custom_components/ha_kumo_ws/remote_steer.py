@@ -330,9 +330,10 @@ class SteerRecords:
     def delay_save(self) -> None:
         self._store.async_delay_save(self._raw, 60)
 
-    async def async_clear_written(self, serial: str) -> None:
-        if (record := self._data.get(serial)) is not None and record.pending:
-            record.written = _sides()
+    async def async_clear_setpoints(self, serial: str) -> None:
+        """Forget the targets and written values, keeping the learned terms."""
+        if (record := self._data.get(serial)) is not None:
+            record.targets, record.written = _sides(), _sides()
             await self.async_save()
 
     async def async_pop(self, serial: str) -> None:
@@ -365,7 +366,7 @@ def _restore_values(
 
 
 async def async_restore_targets(coordinator: KumoDeviceCoordinator, records: SteerRecords) -> None:
-    """The unit is left shifted without a steerer: write the targets back, retrying until done."""
+    """The unit has no steerer: write back any shifted setpoint, then forget the targets."""
     serial = coordinator.serial
     warned = False
     while (record := records.get(serial)) is not None and record.pending:
@@ -391,7 +392,7 @@ async def async_restore_targets(coordinator: KumoDeviceCoordinator, records: Ste
         else:
             break
         await asyncio.sleep(RESTORE_RETRY_S)
-    await records.async_clear_written(serial)
+    await records.async_clear_setpoints(serial)
 
 
 class SetpointSteerer:

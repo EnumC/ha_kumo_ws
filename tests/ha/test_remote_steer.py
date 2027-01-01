@@ -844,6 +844,49 @@ async def test_a_steered_unit_that_gains_credentials_switches_to_the_feeder(
     assert hub.steerers == {} and set(hub.feeders) == {SERIAL}
 
 
+async def test_switching_to_steering_starts_from_the_units_setpoint(
+    hass: HomeAssistant, fakes: Fakes, hass_storage: dict[str, Any]
+) -> None:
+    fakes.local.status[SERIAL] = {"power": True, "mode": HvacMode.HEAT, "sp_heat": 21.0}
+    hass.states.async_set(SENSOR, "20", {"unit_of_measurement": "C"})
+    seed_store(hass_storage, USERNAME, unit(address="192.0.2.10"))
+    entry = cloud_fetch_entry(remote_temp={SERIAL: {"entity_id": SENSOR}})
+    key = f"{DOMAIN}.{entry.entry_id}.steer"
+    data = _record(targets={"heat": 23.0, "cool": 25.0}, written={"heat": None, "cool": None})
+    hass_storage[key] = {"version": 1, "minor_version": 1, "key": key, "data": data}
+    await setup_entry(hass, entry)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.runtime_data.steerers == {}
+
+    options = {**entry.options, "connection_mode": "cloud_only"}
+    hass.config_entries.async_update_entry(entry, options=options)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    steering = entry.runtime_data.steerers[SERIAL].diagnostics()
+    assert steering["targets"]["heat"] == 21.0
+    assert steering["bias"]["heat"] == 1.5
+
+
+async def test_reload_keeps_the_target_while_the_cloud_reports_the_shifted_value(
+    hass: HomeAssistant,
+    fakes: Fakes,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    room = await _setup(
+        hass,
+        fakes,
+        freezer,
+        hass_storage,
+        zone_values={"spHeat": 22.5},
+        records=_record(written={"heat": None, "cool": None}),
+    )
+    room.set_unit(spHeat=21.0)
+    await room.run(120)
+    assert _diag(room)["targets"]["heat"] == 21.0
+    assert _writes(room) == [22.5]
+
+
 async def test_stopping_the_steerer_twice_is_harmless(
     hass: HomeAssistant, fakes: Fakes, freezer: FrozenDateTimeFactory
 ) -> None:
