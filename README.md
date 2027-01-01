@@ -54,7 +54,7 @@ Alternatively, add this repo manually in HACS:
 - Mitsubishi units keep the indoor fan running after the room reaches the setpoint, and there is no fan-off command. When enabled, the unit is powered off once the room has passed the setpoint by the off margin for the dwell time, and powered back on in the same mode once it drifts back past the restart margin.
 - While held off, the climate entity keeps showing the intended mode with action Idle.
 - The hold survives Home Assistant restarts. If the mapped temperature sensor stays unavailable for 15 minutes, the unit is powered back on.
-- Turning the unit off or changing the mode from Home Assistant, or powering it on externally, cancels the hold. When the unit is reached through the cloud, an external power-on cancels the hold within about a minute, because the cloud sometimes reports an old state and the integration checks with the unit first. Turn the unit off from Home Assistant rather than the remote: an off from the remote cannot be seen while the unit is already held off.
+- Turning the unit off or changing the mode from Home Assistant, or powering it on externally, cancels the hold. When the unit is reached through the cloud, an external power-on usually cancels the hold within about a minute, because the cloud sometimes reports an old state and the integration checks with the unit first. If the unit does not answer, the hold stays, a warning is logged, and the integration keeps asking. Turn the unit off from Home Assistant rather than the remote: an off from the remote cannot be seen while the unit is already held off.
 
 ### Options
 

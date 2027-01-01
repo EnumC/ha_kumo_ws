@@ -262,6 +262,8 @@ class SmartController:
         now = self._clock.now()
         self._power = coordinator.data.power
         self._on_since = now
+        self._asked_at = 0.0
+        self._unanswered = False
         self._over_since: float | None = None
         self._settle_until = 0.0
         self._retry_at = 0.0
@@ -360,8 +362,9 @@ class SmartController:
             if state.power and not self._power:
                 self._on_since = now
                 self._over_since = None
+                self._unanswered = False
                 if self.parked_mode and not self._busy and state.source is TransportKind.CLOUD:
-                    self._spawn(self._async_request_status(), "status request")
+                    self._request_status(now)
             self._power = state.power
         if (
             self._busy
@@ -380,15 +383,33 @@ class SmartController:
 
     def _evaluate_parked(self, record: Park, state: DeviceState, now: float) -> None:
         if state.power:
-            # The cloud can report an old power-on; let the unit answer first.
-            confirmed = state.source is TransportKind.LOCAL or now - self._on_since >= SETTLE_S
-            if confirmed and now >= self._settle_until:
+            if now >= self._settle_until and self._power_on_confirmed(state, now):
                 self.async_cancel()
             return
         if now < self._retry_at or now - record.at < self.options.min_off:
             return
         if self._should_resume(record.mode, state, now):
             self._spawn(self._async_resume(record.mode), "resume")
+
+    def _power_on_confirmed(self, state: DeviceState, now: float) -> bool:
+        """Whether the unit itself says it is on; asks again until it answers."""
+        if state.source is TransportKind.LOCAL:
+            return True
+        if now - self._asked_at < SETTLE_S:
+            return False
+        if self._asked_at >= self._on_since:
+            # The cloud can report an old power-on; only a push since the request counts.
+            if self._coordinator.power_pushed_at > self._asked_at:
+                return True
+            if not self._unanswered:
+                self._unanswered = True
+                _LOGGER.warning(
+                    "%s was reported on while held off but did not answer a status request; "
+                    "keeping it held off and asking again",
+                    self._serial,
+                )
+        self._request_status(now)
+        return False
 
     def _evaluate_running(self, state: DeviceState, now: float) -> None:
         mode = state.mode
@@ -541,8 +562,12 @@ class SmartController:
             _LOGGER.warning("Could not park %s: %s", self._serial, error)
         self._coordinator.async_update_listeners()
 
+    def _request_status(self, now: float) -> None:
+        self._asked_at = now
+        self._spawn(self._async_request_status(), "status request")
+
     async def _async_request_status(self) -> None:
-        """An off answer within the settle time keeps the park."""
+        """Ask the unit for its live status; the answer arrives as a push."""
         try:
             await self._coordinator.link.async_request_status()
         except KumoError as err:

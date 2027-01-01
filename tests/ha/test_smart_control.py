@@ -1122,9 +1122,9 @@ async def test_lasting_cloud_power_on_cancels(
     coordinator = await _cloud_parked(hass, fakes, freezer)
     asked = _status_requests(fakes)
     _cloud_push(coordinator, fakes, power=True)
-    await _settle(hass)
+    await _advance(hass, fakes, freezer, 1)
     _cloud_push(coordinator, fakes, power=True)
-    await _advance(hass, fakes, freezer, 25)
+    await _advance(hass, fakes, freezer, 24)
     assert _ctl(coordinator).parked_mode is HvacMode.HEAT
     await _advance(hass, fakes, freezer, 30)
     assert _ctl(coordinator).parked_mode is None
@@ -1146,7 +1146,33 @@ async def test_local_power_on_after_a_stale_cloud_one_cancels(
     assert _ctl(coordinator).parked_mode is None
 
 
-async def test_failed_status_request_still_cancels(
+async def test_unanswered_cloud_power_on_keeps_parked(
+    hass: HomeAssistant,
+    fakes: Fakes,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    coordinator = await _cloud_parked(hass, fakes, freezer)
+    asked = _status_requests(fakes)
+    fakes.rest.zones["site1"] = [zone(roomTemp=21.0, power=1)]
+    _cloud_push(coordinator, fakes, power=True)
+    for _ in range(40):
+        await _advance(hass, fakes, freezer, 30)
+        _cloud_push(coordinator, fakes, standby=True)
+    # The stored cloud copy was fetched, and its power-on did not count as an answer.
+    assert coordinator.data.room_temp == 21.0
+    assert _ctl(coordinator).parked_mode is HvacMode.HEAT
+    assert _status_requests(fakes) > asked + 10
+    warnings = [r for r in caplog.records if "did not answer" in r.getMessage()]
+    assert [r.levelname for r in warnings] == ["WARNING"]
+    _cloud_push(coordinator, fakes, power=False, room_temp=19.0)
+    await _advance(hass, fakes, freezer, 30)
+    assert fakes.rest.sent[1:] == [
+        {"deviceSerial": SERIAL, "commands": {"power": 1, "operationMode": "heat"}}
+    ]
+
+
+async def test_failed_status_request_is_retried(
     hass: HomeAssistant,
     fakes: Fakes,
     freezer: FrozenDateTimeFactory,
@@ -1157,12 +1183,46 @@ async def test_failed_status_request_still_cancels(
     async def fail(*_: Any, **__: Any) -> None:
         raise CloudError("down")
 
-    monkeypatch.setattr(fakes.socket, "acquire", fail)
-    _cloud_push(coordinator, fakes, power=True)
-    await _settle(hass)
+    with monkeypatch.context() as patch:
+        patch.setattr(fakes.socket, "acquire", fail)
+        _cloud_push(coordinator, fakes, power=True)
+        await _advance(hass, fakes, freezer, 60)
     assert _ctl(coordinator).parked_mode is HvacMode.HEAT
+    asked = _status_requests(fakes)
+    await _advance(hass, fakes, freezer, 60)
+    assert _status_requests(fakes) > asked
+    await _advance(hass, fakes, freezer, 1)
+    _cloud_push(coordinator, fakes, power=True)
     await _advance(hass, fakes, freezer, 60)
     assert _ctl(coordinator).parked_mode is None
+
+
+async def test_cloud_power_on_during_a_status_request_is_checked_again(
+    hass: HomeAssistant,
+    fakes: Fakes,
+    freezer: FrozenDateTimeFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coordinator = await _cloud_parked(hass, fakes, freezer)
+    release = asyncio.Event()
+
+    async def block(*_: Any, **__: Any) -> None:
+        await release.wait()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fakes.socket, "acquire", block)
+        _cloud_push(coordinator, fakes, power=True)
+        await asyncio.sleep(0)
+        freezer.tick(1)
+        fakes.clock.advance(1)
+        _cloud_push(coordinator, fakes, power=False)
+        _cloud_push(coordinator, fakes, power=True)
+        release.set()
+        await _settle(hass)
+    asked = _status_requests(fakes)
+    await _advance(hass, fakes, freezer, 60)
+    assert _ctl(coordinator).parked_mode is HvacMode.HEAT
+    assert _status_requests(fakes) > asked
 
 
 async def test_lagging_read_within_settle_keeps_parked(

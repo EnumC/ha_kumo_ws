@@ -160,6 +160,7 @@ class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         self._waiting: set[int] = set()
         self._unsub_hold: CALLBACK_TYPE | None = None
         self._closing = False
+        self.power_pushed_at = 0.0
         self._caps_version = 0
         self._unsub_post_write: CALLBACK_TYPE | None = None
         self._post_write_job = HassJob(self._async_post_write_refresh, cancel_on_shutdown=True)
@@ -225,6 +226,8 @@ class KumoDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
     def async_handle_push(self, patch: StatePatch) -> None:
         """Apply a socket push; it counts as a read that started now."""
         self.last_update_success = True
+        if "power" in patch.values:
+            self.power_pushed_at = patch.at
         self._publish(self._merge(patch, self.holds.begin_read()))
 
     async def _async_update_data(self) -> DeviceState:
