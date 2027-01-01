@@ -48,12 +48,8 @@ _DISPLAY = {
     "standby": "standby",
     "hotAdjust": "hot_adjust",
 }
-# displayConfigFast (device_update payloadType "fast") is read for hotAdjust only. Its
-# filter value disagrees with the full payload, and defrost and standby are not yet
-# confirmed in fast updates, so those are read from displayConfig only.
-_DISPLAY_FAST = {
-    "hotAdjust": "hot_adjust",
-}
+# The filter value in fast updates disagrees with the full ones.
+_DISPLAY_FAST = {k: v for k, v in _DISPLAY.items() if k != "filter"}
 # Adapter settings that mask the profile; cloud names for the local adapter keys.
 _OVERLAY_KEYS = (
     "autoModeDisable",
