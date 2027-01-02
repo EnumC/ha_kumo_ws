@@ -844,6 +844,117 @@ async def test_a_steered_unit_that_gains_credentials_switches_to_the_feeder(
     assert hub.steerers == {} and set(hub.feeders) == {SERIAL}
 
 
+async def test_switching_to_steering_starts_from_the_units_setpoint(
+    hass: HomeAssistant,
+    fakes: Fakes,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    fakes.local.status[SERIAL] = {"power": True, "mode": HvacMode.HEAT, "sp_heat": 21.0}
+    hass.states.async_set(SENSOR, "20", {"unit_of_measurement": "C"})
+    seed_store(hass_storage, USERNAME, unit(address="192.0.2.10"))
+    entry = cloud_fetch_entry(remote_temp={SERIAL: {"entity_id": SENSOR}})
+    key = f"{DOMAIN}.{entry.entry_id}.steer"
+    data = _record(targets={"heat": 23.0, "cool": 25.0}, written={"heat": None, "cool": None})
+    hass_storage[key] = {"version": 1, "minor_version": 1, "key": key, "data": data}
+    await setup_entry(hass, entry)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.runtime_data.steerers == {}
+
+    options = {**entry.options, "connection_mode": "cloud_only"}
+    hass.config_entries.async_update_entry(entry, options=options)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _attrs(hass)["temperature"] == 21.0
+    fakes.clock.advance(30)
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    steering = entry.runtime_data.steerers[SERIAL].diagnostics()
+    assert steering["targets"]["heat"] == 21.0
+    assert steering["bias"]["heat"] == 1.5
+
+
+async def test_turning_steering_off_and_on_ignores_the_old_shifted_setpoint(
+    hass: HomeAssistant,
+    fakes: Fakes,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    room = await _setup(
+        hass,
+        fakes,
+        freezer,
+        hass_storage,
+        zone_values={"spHeat": 22.5},
+        mapped=False,
+        records=_record(),
+    )
+    assert _writes(room) == [21.0]
+    room.adapter["spHeat"] = 22.5
+    options = {**room.entry.options, "remote_temp": {SERIAL: {"entity_id": SENSOR}}}
+    hass.config_entries.async_update_entry(room.entry, options=options)
+    await hass.config_entries.async_reload(room.entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    room.coordinator = room.hub.coordinators[SERIAL]
+    room.set_unit(spHeat=21.0)
+    await room.run(60)
+    assert _diag(room)["targets"]["heat"] == 21.0
+    assert _writes(room) == [21.0, 22.5]
+
+
+LEARNED = {SERIAL: {"bias": {"heat": 1.5, "cool": None}, "n": {"heat": 1200.0, "cool": 0.0}}}
+
+
+async def test_first_target_is_not_taken_from_an_old_answer(
+    hass: HomeAssistant,
+    fakes: Fakes,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    room = await _setup(hass, fakes, freezer, hass_storage, records=LEARNED)
+    room.set_unit(spHeat=23.0)
+    await room.run(20, 10)
+    assert fakes.rest.sent == []
+    assert _diag(room)["targets"]["heat"] is None
+    await room.run(10, 10)
+    assert _diag(room)["targets"]["heat"] == 23.0
+    assert _writes(room) == [24.5]
+
+
+async def test_target_set_right_after_starting_is_used_at_once(
+    hass: HomeAssistant,
+    fakes: Fakes,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    room = await _setup(hass, fakes, freezer, hass_storage, records=LEARNED)
+    await _set_target(hass, 19)
+    assert _writes(room) == [20.5]
+    await room.run(60)
+    assert _diag(room)["targets"]["heat"] == 19.0
+
+
+async def test_reload_keeps_the_target_while_the_cloud_reports_the_shifted_value(
+    hass: HomeAssistant,
+    fakes: Fakes,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    room = await _setup(
+        hass,
+        fakes,
+        freezer,
+        hass_storage,
+        zone_values={"spHeat": 22.5},
+        records=_record(written={"heat": None, "cool": None}),
+    )
+    room.set_unit(spHeat=21.0)
+    await room.run(120)
+    assert _diag(room)["targets"]["heat"] == 21.0
+    assert _writes(room) == [22.5]
+
+
 async def test_stopping_the_steerer_twice_is_harmless(
     hass: HomeAssistant, fakes: Fakes, freezer: FrozenDateTimeFactory
 ) -> None:
@@ -932,6 +1043,7 @@ async def test_external_change_on_an_unshifted_side_is_detected(
     hass: HomeAssistant, fakes: Fakes, freezer: FrozenDateTimeFactory
 ) -> None:
     room = await _setup(hass, fakes, freezer)
+    await room.run(30)
     room.set_unit(spHeat=23.0)
     await room.run(30)
     assert _diag(room)["targets"]["heat"] == 21.0
