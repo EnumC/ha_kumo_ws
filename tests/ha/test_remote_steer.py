@@ -972,6 +972,53 @@ async def test_stopping_the_steerer_twice_is_harmless(
 # write timing, rollback and later behaviour
 
 
+async def test_range_requests_while_a_command_is_sending_keep_both_targets(
+    hass: HomeAssistant,
+    fakes: Fakes,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Turning on, then each side with the other as last shown, as Matterbridge does."""
+    record = _record(
+        targets={"heat": 18.5, "cool": 25.0},
+        written={"heat": 20.0, "cool": 26.5},
+        auto_side="heat",
+    )
+    values = {"operationMode": "autoHeat", "power": 0, "spHeat": 20.0, "spCool": 26.5}
+    room = await _setup(
+        hass, fakes, freezer, hass_storage, records=record, zone_values=values, profile=True
+    )
+    sending = asyncio.Event()
+    send = fakes.rest.send_command
+
+    async def slow(body: Any) -> Any:
+        await sending.wait()
+        return await send(body)
+
+    fakes.rest.send_command = slow  # type: ignore[method-assign]
+    calls = []
+    for service, data in (
+        ("set_hvac_mode", {"hvac_mode": "heat_cool"}),
+        ("set_temperature", {"target_temp_low": 20.0}),
+        ("set_temperature", {"target_temp_high": 25.5}),
+    ):
+        if service == "set_temperature":
+            shown = _attrs(hass)
+            data = {k: shown[k] for k in ("target_temp_low", "target_temp_high")} | data
+        calls.append(
+            hass.async_create_task(
+                hass.services.async_call(
+                    "climate", service, {"entity_id": ENTITY, **data}, blocking=True
+                )
+            )
+        )
+        for _ in range(20):
+            await asyncio.sleep(0)
+    sending.set()
+    await asyncio.gather(*calls)
+    assert _diag(room)["targets"] == {"heat": 20.0, "cool": 25.5}
+
+
 async def _set_target(hass: HomeAssistant, temperature: float) -> None:
     await hass.services.async_call(
         "climate",

@@ -1,5 +1,7 @@
 """Climate platform: one entity per indoor unit, driven by Capabilities."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from homeassistant.components.climate import ClimateEntity
@@ -32,6 +34,7 @@ from .pykumo2.domain.commands import (
     SetPower,
     SetSetpoints,
     SetVane,
+    round_half,
 )
 from .pykumo2.domain.enums import FanSpeed, HvacMode, VaneDirection
 from .pykumo2.domain.fahrenheit import TABLES, FahrenheitTable
@@ -110,6 +113,7 @@ class KumoClimate(KumoEntity, ClimateEntity):
         options = coordinator.config_entry.options
         option = options.get(CONF_TARGET_TEMP_STEP, "auto")
         whole = option == "whole" or (option == "auto" and fahrenheit)
+        self._requested: list[tuple[float | None, float | None]] = []
         self._attr_target_temperature_step = 1.0 if whole else 0.5
         self._table: FahrenheitTable | None = None
         if whole and fahrenheit:
@@ -144,6 +148,26 @@ class KumoClimate(KumoEntity, ClimateEntity):
 
     def _targets(self) -> tuple[float | None, float | None]:
         return self.coordinator.hub.targets(self.coordinator.serial, self.state_data)
+
+    def _range_targets(self) -> tuple[float | None, float | None]:
+        """Targets with any requests still waiting in the command queue."""
+        heat, cool = self._targets()
+        for low, high in self._requested:
+            heat = heat if low is None else round_half(low)
+            cool = cool if high is None else round_half(high)
+        return heat, cool
+
+    @contextmanager
+    def _requesting(self, low: float | None, high: float | None) -> Iterator[None]:
+        """Show a request at once; clients resend the shown value of the side they keep."""
+        request = (low, high)
+        self._requested.append(request)
+        self.async_write_ha_state()
+        try:
+            yield
+        finally:
+            self._requested.remove(request)
+            self.async_write_ha_state()
 
     @property
     def _parked_mode(self) -> HvacMode | None:
@@ -224,11 +248,11 @@ class KumoClimate(KumoEntity, ClimateEntity):
 
     @property
     def native_target_temperature_low(self) -> float | None:
-        return self._shown(self._targets()[0]) if self._mode is HvacMode.AUTO else None
+        return self._shown(self._range_targets()[0]) if self._mode is HvacMode.AUTO else None
 
     @property
     def native_target_temperature_high(self) -> float | None:
-        return self._shown(self._targets()[1]) if self._mode is HvacMode.AUTO else None
+        return self._shown(self._range_targets()[1]) if self._mode is HvacMode.AUTO else None
 
     def _range(self) -> SetpointRange:
         caps, mode = self.coordinator.capabilities, self._mode
@@ -310,13 +334,15 @@ class KumoClimate(KumoEntity, ClimateEntity):
         if hvac_mode is None and steerer is not None:
             mode = self._parked_mode or self.state_data.mode
             cmd = _setpoints(mode, temp, low, high)
-            await steerer.async_set_targets(cmd.heat, cmd.cool, mode=mode)
+            with self._requesting(low, high):
+                await steerer.async_set_targets(cmd.heat, cmd.cool, mode=mode)
             return
         if hvac_mode is None:
-            await self.coordinator.async_execute(
-                lambda state: _setpoints(self._parked_mode or state.mode, temp, low, high),
-                coalesce="set_temperature",
-            )
+            with self._requesting(low, high):
+                await self.coordinator.async_execute(
+                    lambda state: _setpoints(self._parked_mode or state.mode, temp, low, high),
+                    coalesce="set_temperature",
+                )
             return
         mode_cmd = self._validated(hvac_mode)
         self._cancel_park()
