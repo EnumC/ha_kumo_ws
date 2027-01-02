@@ -58,6 +58,7 @@ from .const import (
     CONF_CN105_ENABLED,
     CONF_CN105_INTERVAL,
     CONF_CONNECTION_MODE,
+    CONF_FAHRENHEIT_TABLE,
     CONF_FAN_PARK,
     CONF_FP_DEFAULTS,
     CONF_FP_ENABLED,
@@ -85,6 +86,7 @@ from .const import (
     DEFAULT_RT_INTERVAL,
     DEFAULT_RT_LOST_AFTER,
     DOMAIN,
+    FAHRENHEIT_TABLES,
     FP_LIMITS,
     FP_MINUTES,
     FP_SECTIONS,
@@ -1009,7 +1011,14 @@ class KumoOptionsFlow(OptionsFlowWithReload):
                         mode=SelectSelectorMode.LIST,
                         translation_key="target_temp_step",
                     )
-                )
+                ),
+                vol.Required(CONF_FAHRENHEIT_TABLE): SelectSelector(
+                    SelectSelectorConfig(
+                        options=list(FAHRENHEIT_TABLES),
+                        mode=SelectSelectorMode.LIST,
+                        translation_key="fahrenheit_table",
+                    )
+                ),
             }
         )
         return self.async_show_form(

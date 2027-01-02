@@ -164,10 +164,12 @@
       "climate": {
         "title": "Climate",
         "data": {
-          "target_temp_step": "Target temperature step"
+          "target_temp_step": "Target temperature step",
+          "fahrenheit_table": "Mitsubishi Fahrenheit table"
         },
         "data_description": {
-          "target_temp_step": "Step of the target temperature control. Automatic uses 1 when Home Assistant is set to Fahrenheit and 0.5 otherwise."
+          "target_temp_step": "Step of the target temperature control. Automatic uses 1 when Home Assistant is set to Fahrenheit and 0.5 otherwise.",
+          "fahrenheit_table": "Mitsubishi's app and remotes convert Fahrenheit with a fixed table, so some temperatures differ from Home Assistant by 1 or 2 degrees. Choose a table to show and send the same temperatures as the app. The room temperature on the climate entity then uses the table too. This setting only has an effect when Home Assistant is set to Fahrenheit and the target temperature step is 1 degree."
         }
       },
       "network": {
@@ -397,6 +399,13 @@
         "auto": "Automatic (1 for Fahrenheit, 0.5 for Celsius)",
         "half": "0.5 degree",
         "whole": "1 degree"
+      }
+    },
+    "fahrenheit_table": {
+      "options": {
+        "off": "Off (use the exact conversion)",
+        "standard": "Standard table",
+        "msz_a24na": "Table for the MSZ-A24NA and similar units"
       }
     },
     "fetch_action": {
