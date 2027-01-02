@@ -1,6 +1,8 @@
 """Climate entity: capabilities, commands, holds and rollback."""
 
+import asyncio
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.components.climate.const import ClimateEntityFeature, HVACAction, HVACMode
@@ -121,6 +123,69 @@ async def test_set_temperature_range_in_auto(
     assert state.attributes["target_temp_high"] == 24.0
     await _call(hass, "set_temperature", target_temp_low=19, target_temp_high=26)
     assert _sent(fakes) == [SetSetpoints(heat=19.0, cool=26.0)]
+
+
+@pytest.mark.parametrize("sides", [("low", "high"), ("high", "low")])
+async def test_range_requests_show_while_a_command_is_sending(
+    hass: HomeAssistant,
+    fakes: Fakes,
+    hass_storage: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    sides: tuple[str, str],
+) -> None:
+    """Matterbridge sends one side at a time with the other side as last shown."""
+    coordinator = await setup_local(hass, fakes, hass_storage)
+    fakes.local.status[SERIAL] = heat_status(mode=HvacMode.AUTO)
+    await coordinator.async_refresh()
+    sending = asyncio.Event()
+    execute = coordinator.link.async_execute
+
+    async def slow(*args: Any, **kwargs: Any) -> Any:
+        await sending.wait()
+        return await execute(*args, **kwargs)
+
+    monkeypatch.setattr(coordinator.link, "async_execute", slow)
+
+    def shown() -> dict[str, float]:
+        state = hass.states.get(ENTITY)
+        assert state is not None
+        return {f"target_temp_{side}": state.attributes[f"target_temp_{side}"] for side in sides}
+
+    calls = [hass.async_create_task(_call(hass, "set_fan_mode", fan_mode="low"))]
+    wanted = {"target_temp_low": 19.0, "target_temp_high": 26.0}
+    while_sending = {}
+    for side in sides:
+        key = f"target_temp_{side}"
+        calls.append(
+            hass.async_create_task(
+                _call(hass, "set_temperature", **{**shown(), key: wanted[key] + 0.1})
+            )
+        )
+        for _ in range(20):
+            await asyncio.sleep(0)
+        while_sending[key] = shown()[key]
+    sending.set()
+    await asyncio.gather(*calls)
+    assert while_sending == wanted
+    assert shown() == wanted
+    assert _sent(fakes)[-1] == SetSetpoints(heat=19.0, cool=26.0)
+
+
+async def test_failed_range_request_is_no_longer_shown(
+    hass: HomeAssistant, fakes: Fakes, hass_storage: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    coordinator = await setup_local(hass, fakes, hass_storage)
+    fakes.local.status[SERIAL] = heat_status(mode=HvacMode.AUTO)
+    await coordinator.async_refresh()
+    monkeypatch.setattr(
+        coordinator.link, "async_execute", AsyncMock(side_effect=LocalConnectionError("down"))
+    )
+    with pytest.raises(HomeAssistantError):
+        await _call(hass, "set_temperature", target_temp_low=19, target_temp_high=26)
+    state = hass.states.get(ENTITY)
+    assert state is not None
+    assert state.attributes["target_temp_low"] == 21.0
+    assert state.attributes["target_temp_high"] == 24.0
 
 
 async def test_set_temperature_needs_setpoint_for_mode(
