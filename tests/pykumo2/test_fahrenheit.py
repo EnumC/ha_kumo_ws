@@ -1,49 +1,50 @@
-"""Tests for Mitsubishi's Fahrenheit/Celsius mapping."""
+"""Mitsubishi's Fahrenheit tables."""
+
+from itertools import pairwise
 
 import pytest
 
-from custom_components.ha_kumo_ws.pykumo2.domain.fahrenheit import C_TO_F, F_TO_C, c_to_f, f_to_c
+from custom_components.ha_kumo_ws.pykumo2.domain.fahrenheit import TABLES
 
 
 @pytest.mark.parametrize(
-    ("fahrenheit", "celsius"),
-    [(64, 17.5), (65, 18.0), (66, 18.5), (67, 19.5), (69, 21.0), (70, 21.5), (72, 22.5)],
+    ("table", "fahrenheit", "celsius"),
+    [
+        ("standard", 61, 16.0),
+        ("standard", 66, 18.5),
+        ("standard", 67, 19.0),
+        ("standard", 70, 21.5),
+        ("standard", 88, 30.5),
+        ("msz_a24na", 59, 16.0),
+        ("msz_a24na", 70, 21.5),
+        ("msz_a24na", 89, 31.0),
+    ],
 )
-def test_f_to_c_uses_mitsubishi_table(fahrenheit: int, celsius: float) -> None:
-    assert f_to_c(fahrenheit) == celsius
+def test_table_values(table: str, fahrenheit: int, celsius: float) -> None:
+    assert TABLES[table].to_celsius(fahrenheit) == celsius
+    assert TABLES[table].to_fahrenheit(celsius) == fahrenheit
+
+
+@pytest.mark.parametrize("table", TABLES)
+@pytest.mark.parametrize("fahrenheit", range(40, 100))
+def test_whole_degrees_round_trip(table: str, fahrenheit: int) -> None:
+    celsius = TABLES[table].to_celsius(fahrenheit)
+    assert (celsius * 2).is_integer()
+    assert TABLES[table].to_fahrenheit(celsius) == fahrenheit
 
 
 @pytest.mark.parametrize(
-    ("celsius", "fahrenheit"),
-    # Issue #8: 18.5 C shows as 66 F in the app (arithmetic gives 65).
-    # 18.0, 21.0 and 22.0 C read 65, 69 and 71 F on a real unit in the app.
-    [(18.0, 65), (18.5, 66), (19.0, 67), (19.5, 67), (21.0, 69), (22.0, 71), (22.5, 72)],
+    ("celsius", "fahrenheit"), [(19.5, 67), (20.5, 69), (10.0, 50), (31.0, 88)]
 )
-def test_c_to_f_uses_mitsubishi_table(celsius: float, fahrenheit: int) -> None:
-    assert c_to_f(celsius) == fahrenheit
+def test_celsius_without_an_entry_uses_arithmetic(celsius: float, fahrenheit: int) -> None:
+    assert TABLES["standard"].to_fahrenheit(celsius) == fahrenheit
 
 
-@pytest.mark.parametrize(
-    ("celsius", "fahrenheit"), [(15.0, 59), (28.0, 82), (30.0, 86), (22.3, 72)]
-)
-def test_c_to_f_outside_table_rounds(celsius: float, fahrenheit: int) -> None:
-    assert c_to_f(celsius) == fahrenheit
+@pytest.mark.parametrize(("table", "low"), [("standard", 0), ("msz_a24na", 160)])
+def test_room_temperature_never_steps_back(table: str, low: int) -> None:
+    shown = [TABLES[table].to_fahrenheit(tenths / 10) for tenths in range(low, 400)]
+    assert all(a <= b for a, b in pairwise(shown))
 
 
-@pytest.mark.parametrize(
-    ("fahrenheit", "celsius"), [(59, 15.0), (82, 28.0), (86, 30.0), (70.4, 21.5)]
-)
-def test_f_to_c_outside_table_rounds_to_half_degree(fahrenheit: float, celsius: float) -> None:
-    assert f_to_c(fahrenheit) == celsius
-
-
-@pytest.mark.parametrize("fahrenheit", range(50, 91))
-def test_setpoint_round_trips(fahrenheit: int) -> None:
-    """A setpoint chosen in Fahrenheit reads back as the same Fahrenheit value."""
-    celsius = f_to_c(fahrenheit)
-    assert celsius * 2 == int(celsius * 2)
-    assert c_to_f(celsius) == fahrenheit
-
-
-def test_tables_cover_same_setpoints() -> None:
-    assert set(F_TO_C.values()) <= set(C_TO_F)
+def test_fractional_request_uses_the_nearest_degree() -> None:
+    assert TABLES["standard"].to_celsius(69.998) == 21.5

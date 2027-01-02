@@ -18,6 +18,7 @@ from custom_components.ha_kumo_ws.const import (
     CONF_CN105_ENABLED,
     CONF_CN105_INTERVAL,
     CONF_CONNECTION_MODE,
+    CONF_FAHRENHEIT_TABLE,
     CONF_FAN_PARK,
     CONF_IP_OVERRIDES,
     CONF_POLL_INTERVAL,
@@ -131,9 +132,16 @@ async def test_climate_step(hass: HomeAssistant, fakes: Fakes, make: Any) -> Non
     assert result["type"] is FlowResultType.FORM and result["step_id"] == "climate"
     selector = result["data_schema"].schema[_fields(result)[CONF_TARGET_TEMP_STEP]]
     assert selector.config["options"] == ["auto", "half", "whole"]
-    result = await _step(hass, result, {CONF_TARGET_TEMP_STEP: "whole"})
+    table = _fields(result)[CONF_FAHRENHEIT_TABLE]
+    assert table.description == {"suggested_value": "off"}
+    selector = result["data_schema"].schema[table]
+    assert selector.config["options"] == ["off", "standard", "msz_a24na"]
+    result = await _step(
+        hass, result, {CONF_TARGET_TEMP_STEP: "whole", CONF_FAHRENHEIT_TABLE: "standard"}
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options[CONF_TARGET_TEMP_STEP] == "whole"
+    assert entry.options[CONF_FAHRENHEIT_TABLE] == "standard"
     assert entry.options["other_option"] == 5
 
 

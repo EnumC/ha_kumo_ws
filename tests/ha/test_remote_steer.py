@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
@@ -279,13 +280,14 @@ async def _setup(
     profile: bool = False,
     temp: float = 20.0,
     bias: float = 1.5,
+    **extra: Any,
 ) -> Room:
     fakes.rest.zones["site1"] = [zone(**(zone_values or {}))]
     room = Room(hass, fakes, freezer)
     room.temp, room.bias = temp, bias
     room.publish()
     options = {"remote_temp": {SERIAL: {"entity_id": SENSOR, **(mapping or {})}}} if mapped else {}
-    room.entry = cloud_ws_entry(**options)
+    room.entry = cloud_ws_entry(**options, **extra)
     if records is not None:
         assert hass_storage is not None
         key = f"{DOMAIN}.{room.entry.entry_id}.steer"
@@ -866,6 +868,19 @@ async def _set_target(hass: HomeAssistant, temperature: float) -> None:
         {"entity_id": ENTITY, "temperature": temperature},
         blocking=True,
     )
+
+
+async def test_a_fahrenheit_table_leaves_steering_in_celsius(
+    hass: HomeAssistant, fakes: Fakes, freezer: FrozenDateTimeFactory
+) -> None:
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    room = await _setup(hass, fakes, freezer, temp=18.5, bias=0.0, fahrenheit_table="standard")
+    await _set_target(hass, 70)
+    assert _diag(room)["targets"]["heat"] == 21.5
+    assert room.steerer.remote_temp == 18.5
+    assert _writes(room)[-1] == 21.5
+    attrs = _attrs(hass)
+    assert (attrs["temperature"], attrs["current_temperature"]) == (70, 66)
 
 
 async def test_a_failed_send_rolls_the_written_value_back(

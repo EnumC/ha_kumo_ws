@@ -26,6 +26,8 @@ CONF_REMOTE_TEMP: Final = "remote_temp"
 CONF_LOCAL_ROOM_TEMP_OFFSET: Final = "local_room_temp_offset"
 CONF_TARGET_TEMP_STEP: Final = "target_temp_step"
 TARGET_TEMP_STEPS: Final = ("auto", "half", "whole")
+CONF_FAHRENHEIT_TABLE: Final = "fahrenheit_table"
+FAHRENHEIT_TABLES: Final = ("off", "standard", "msz_a24na")
 
 CONF_RT_ENTITY: Final = "entity_id"
 CONF_RT_INTERVAL: Final = "interval"
@@ -145,6 +147,7 @@ DEFAULT_OPTIONS: Final[dict[str, Any]] = {
     CONF_FP_DEFAULTS: {},
     CONF_LOCAL_ROOM_TEMP_OFFSET: False,
     CONF_TARGET_TEMP_STEP: "auto",
+    CONF_FAHRENHEIT_TABLE: "off",
 }
 
 DEFAULT_MODE_BY_METHOD: Final = {

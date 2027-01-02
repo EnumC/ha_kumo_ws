@@ -1,43 +1,33 @@
-"""Mitsubishi's Fahrenheit/Celsius mapping.
+"""Mitsubishi's Fahrenheit to Celsius setpoint tables, see NOTICE.md."""
 
-Units store setpoints in 0.5 C steps. The Comfort app and the remotes map
-whole Fahrenheit degrees to those steps with a fixed table that differs from
-arithmetic between 64 and 72 F (for example 70 F is 21.5 C, not 21.0 C).
-Display goes through a second table, which is not the exact inverse: 19.0 C
-and 19.5 C both show as 67 F. Values outside the tables use arithmetic,
-rounded to a 0.5 C step on the way in and to a whole degree on the way out.
+from collections.abc import Mapping
 
-Table values from ha-comfort (https://github.com/dkmcgowan/ha-comfort),
-MIT License; see NOTICE.md.
-"""
-
-from __future__ import annotations
-
-F_TO_C: dict[int, float] = {
-    61: 16.0, 62: 16.5, 63: 17.0, 64: 17.5, 65: 18.0, 66: 18.5,
-    67: 19.5, 68: 20.0, 69: 21.0, 70: 21.5, 71: 22.0, 72: 22.5,
-    73: 23.0, 74: 23.5, 75: 24.0, 76: 24.5, 77: 25.0, 78: 25.5,
-    79: 26.0, 80: 26.5,
-}  # fmt: skip
-
-C_TO_F: dict[float, int] = {
-    16.0: 61, 16.5: 62, 17.0: 63, 17.5: 64, 18.0: 65, 18.5: 66,
-    19.0: 67, 19.5: 67, 20.0: 68, 20.5: 69, 21.0: 69, 21.5: 70,
-    22.0: 71, 22.5: 72, 23.0: 73, 23.5: 74, 24.0: 75, 24.5: 76,
-    25.0: 77, 25.5: 78, 26.0: 79, 26.5: 80,
-}  # fmt: skip
+from .commands import round_half
 
 
-def c_to_f(celsius: float) -> int:
-    """Whole Fahrenheit degrees the Comfort app shows for a Celsius value."""
-    if (mapped := C_TO_F.get(celsius)) is not None:
-        return mapped
-    return round(celsius * 9 / 5 + 32)
+class FahrenheitTable:
+    """Whole Fahrenheit degrees to 0.5 C steps and back; arithmetic where the table has no entry."""
+
+    def __init__(self, celsius: Mapping[int, float]) -> None:
+        self._celsius = dict(celsius)
+        self._fahrenheit = {c: f for f, c in celsius.items()}
+
+    def to_celsius(self, fahrenheit: float) -> float:
+        whole = round(fahrenheit)
+        return self._celsius.get(whole, round_half((whole - 32) / 1.8))
+
+    def to_fahrenheit(self, celsius: float) -> int:
+        half = round_half(celsius)
+        return self._fahrenheit.get(half, round(half * 1.8 + 32))
 
 
-def f_to_c(fahrenheit: float) -> float:
-    """Celsius setpoint, in 0.5 steps, the Comfort app sends for a Fahrenheit value."""
-    whole = round(fahrenheit)
-    if (mapped := F_TO_C.get(whole)) is not None:
-        return mapped
-    return round((whole - 32) * 5 / 9 * 2) / 2
+TABLES: dict[str, FahrenheitTable] = {
+    "standard": FahrenheitTable(
+        {
+            **{f: 16.0 + (f - 61) / 2 for f in range(61, 68)},
+            68: 20.0,
+            **{f: 21.0 + (f - 69) / 2 for f in range(69, 89)},
+        }
+    ),
+    "msz_a24na": FahrenheitTable({f: 16.0 + (f - 59) / 2 for f in range(59, 90)}),
+}

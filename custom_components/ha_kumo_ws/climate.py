@@ -19,7 +19,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .action import unit_action
 from .cn105_task import fresh_telemetry
-from .const import CONF_TARGET_TEMP_STEP, DOMAIN, new_device_signal
+from .const import CONF_FAHRENHEIT_TABLE, CONF_TARGET_TEMP_STEP, DOMAIN, new_device_signal
 from .coordinator import KumoDeviceCoordinator
 from .entity import KumoEntity
 from .hub import KumoConfigEntry
@@ -34,7 +34,7 @@ from .pykumo2.domain.commands import (
     SetVane,
 )
 from .pykumo2.domain.enums import FanSpeed, HvacMode, VaneDirection
-from .pykumo2.domain.fahrenheit import c_to_f, f_to_c
+from .pykumo2.domain.fahrenheit import TABLES, FahrenheitTable
 from .pykumo2.domain.state import DeviceState
 from .remote_steer import SetpointSteerer
 from .smart_control import SMART_FAN_MODE, SmartController
@@ -107,26 +107,28 @@ class KumoClimate(KumoEntity, ClimateEntity):
     def __init__(self, coordinator: KumoDeviceCoordinator) -> None:
         super().__init__(coordinator)
         fahrenheit = coordinator.hass.config.units.temperature_unit == UnitOfTemperature.FAHRENHEIT
-        option = coordinator.config_entry.options.get(CONF_TARGET_TEMP_STEP, "auto")
+        options = coordinator.config_entry.options
+        option = options.get(CONF_TARGET_TEMP_STEP, "auto")
         whole = option == "whole" or (option == "auto" and fahrenheit)
         self._attr_target_temperature_step = 1.0 if whole else 0.5
-        # Whole Fahrenheit degrees go through Mitsubishi's own table, as in the Comfort app.
-        self._mitsubishi_f = whole and fahrenheit
-        if self._mitsubishi_f:
+        self._table: FahrenheitTable | None = None
+        if whole and fahrenheit:
             self._attr_precision = PRECISION_WHOLE
+            self._table = TABLES.get(options.get(CONF_FAHRENHEIT_TABLE, "off"))
+        if self._table is not None:
             self._attr_native_temperature_unit = UnitOfTemperature.FAHRENHEIT
 
-    def _shown(self, celsius: float | None) -> float | None:
+    def _shown[T: float | None](self, celsius: T) -> T | int:
         """A unit temperature in the entity's native unit."""
-        if celsius is None or not self._mitsubishi_f:
+        if celsius is None or self._table is None:
             return celsius
-        return c_to_f(celsius)
+        return self._table.to_fahrenheit(celsius)
 
     def _to_unit(self, value: float | None) -> float | None:
         """A requested temperature in the unit's Celsius."""
-        if value is None or not self._mitsubishi_f:
+        if value is None or self._table is None:
             return value
-        return f_to_c(value)
+        return self._table.to_celsius(value)
 
     @property
     def _modes(self) -> frozenset[HvacMode]:
@@ -242,13 +244,11 @@ class KumoClimate(KumoEntity, ClimateEntity):
 
     @property
     def min_temp(self) -> float:
-        low = self._range().low
-        return c_to_f(low) if self._mitsubishi_f else low
+        return self._shown(self._range().low)
 
     @property
     def max_temp(self) -> float:
-        high = self._range().high
-        return c_to_f(high) if self._mitsubishi_f else high
+        return self._shown(self._range().high)
 
     @property
     def fan_modes(self) -> list[str]:
