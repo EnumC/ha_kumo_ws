@@ -48,6 +48,8 @@ _DISPLAY = {
     "standby": "standby",
     "hotAdjust": "hot_adjust",
 }
+# The filter value in fast updates disagrees with the full ones.
+_DISPLAY_FAST = {k: v for k, v in _DISPLAY.items() if k != "filter"}
 # Adapter settings that mask the profile; cloud names for the local adapter keys.
 _OVERLAY_KEYS = (
     "autoModeDisable",
@@ -135,6 +137,12 @@ class CloudCodec:
             "connected": as_bool(payload.get("connected")),
         }
         values.update({k: v for k, v in parsed.items() if v is not None})
+        fast = payload.get("displayConfigFast")
+        if isinstance(fast, Mapping):
+            for key, field in _DISPLAY_FAST.items():
+                flag = as_bool(fast.get(key))
+                if flag is not None:
+                    values[field] = flag
         display = payload.get("displayConfig")
         if isinstance(display, Mapping):
             for key, field in _DISPLAY.items():
